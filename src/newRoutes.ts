@@ -82,7 +82,8 @@ function describeArea(c: Route, area: string[]): string {
 function warning(c: Route, group: { r: Route; by: string }[], area: string[]): Regression {
   const where = describeArea(c, area);
   const example = group[0] as { r: Route; by: string };
-  const others = group.length === 1 ? `the other route ${where} checks` : `all ${group.length} other routes ${where} check`;
+  const others =
+    group.length === 1 ? `the other route ${where} checks` : group.length === 2 ? `both other routes ${where} check` : `all ${group.length} other routes ${where} check`;
   return {
     controlId: c.id,
     file: c.file,

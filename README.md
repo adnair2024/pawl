@@ -4,7 +4,7 @@
 
 **pawl stops Claude Code from quietly weakening your app's security.**
 
-When you build by prompting, the "fix it" loop tends to delete protections without anyone noticing: a route loses its login check during a refactor, a database migration turns row-level security off, CORS becomes `*`. pawl takes a snapshot of the protections your app already has, then warns Claude the moment an edit removes or loosens one, and **blocks the commit** unless you explicitly accept the change with a reason.
+When you build by prompting, the "fix it" loop tends to delete protections without anyone noticing: a route loses its login check during a refactor, a database migration turns row-level security off, a Firebase rule goes back to "test mode", CORS becomes `*`. pawl takes a snapshot of the protections your app already has, then warns Claude the moment an edit removes or loosens one, and **blocks the commit** unless you explicitly accept the change with a reason.
 
 It also catches the two mistakes new apps make most: a **new route that forgot the login check** its neighbours have, and a **secret key** pasted into code, given a browser-public name, or left in a `.env` file git does not ignore.
 
@@ -30,13 +30,37 @@ The first session after installing runs a one-time `npm install` inside the plug
 3. Carry on building. From now on:
    - **After every edit** pawl re-checks the touched files and tells Claude if a protection got weaker.
    - **When Claude finishes** a turn, pawl checks the whole project and sends anything weaker back to Claude to fix.
+   - **When a session starts** pawl reports anything weaker than the baseline (changed outside Claude Code, or left unresolved last time) so Claude raises it with you first. It also takes in protections that are new or stronger since last time, such as a teammate's guarded routes. It never lowers anything. Turn that refresh off with `/pawl:config refresh-on-start off`; the report stays on.
    - **Before `git commit`** pawl blocks the commit if a protection is weaker than the baseline, or a new secret could leak.
    - **A new route with no auth check** among routes that all have one gets a warning, never a block. Claude hears about it after the edit and once more when it finishes the turn, so it either adds the check or tells you the route is public on purpose. After that pawl records the route and does not ask again.
 4. If you *want* a change that lowers protection, run **`/pawl:accept <control-id> <reason>`**. The reason is written to `.pawl/ledger.jsonl`, which is committed, so it shows up in code review.
 5. **`/pawl:status`** shows what is tracked, what is currently weaker, and recently accepted changes.
-6. **`/pawl:log [count]`** prints the audit log: every file Claude edited (tool, lines added/removed) and, after `/pawl:log sync`, every git commit (flagged `[claude]` when co-authored by Claude). The log is `.pawl/audit.jsonl`. It is append-only, and Claude cannot write to it. `sync` only adds commits that are not logged yet, so it is safe to repeat; `/pawl:log sync --since "2 weeks ago"` skips older history.
+6. **`/pawl:git-hook`** also checks commits you make outside Claude Code (terminal, VS Code, GitHub Desktop) with a regular git pre-commit hook. It never overwrites a hook you already have; if you use husky or another hook manager, it prints the one line to add instead. Each teammate runs it once on their own machine, because git does not share hooks. `/pawl:git-hook --remove` takes it out.
+7. **`/pawl:config`** shows this project's settings (stored in `.pawl/config.json`, committed so the team shares them).
+8. **`/pawl:log [count]`** prints the audit log: every file Claude edited (tool, lines added/removed) and, after `/pawl:log sync`, every git commit (flagged `[claude]` when co-authored by Claude). The log is `.pawl/audit.jsonl`. It is append-only, and Claude cannot write to it. `sync` only adds commits that are not logged yet, so it is safe to repeat; `/pawl:log sync --since "2 weeks ago"` skips older history.
 
-Only you can accept: Claude is blocked from running `accept`, from re-running `init`, and from editing anything inside `.pawl/`.
+Only you can accept: Claude is blocked from running `accept`, from re-running `init`, from editing anything inside `.pawl/`, and from removing or bypassing the git hook once you install it.
+
+## Check pull requests (GitHub Actions)
+
+To check every pull request, including ones written without Claude, add `.github/workflows/pawl.yml`:
+
+```yaml
+name: pawl
+on: [pull_request, push]
+jobs:
+  pawl:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # lets pawl compare the baseline with the target branch
+      - uses: adnair2024/pawl@main
+```
+
+The check fails when a protection is weaker than the committed baseline, a new secret could leak, or `.pawl/baseline.json` was lowered without a reason in `.pawl/ledger.jsonl`. Problems show up as notes on the changed files. New routes without an auth check are shown as warnings and do not fail the check.
+
+The same check runs anywhere with `node <pawl>/dist/cli.js check` (add `--base <branch>` to compare the baseline with a branch). It exits 1 when something is weaker. Like the hooks, it never fails because of pawl's own errors.
 
 ## What it protects
 
@@ -47,11 +71,12 @@ Only you can accept: Claude is blocked from running `accept`, from re-running `i
 | **Supabase** (`supabase/migrations`) | Row-level security switched off, a policy dropped, a policy loosened to `true`, a new table with RLS off. |
 | **CORS** | An allowed-origins list becoming `*`, or echoing back whichever website asks; a new file that does either. |
 | **Security headers** | CSP, HSTS, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy and the Cross-Origin-* headers disappearing from the whole project. Library defaults count (`helmet()`, Talisman, Django's middleware). |
+| **Firebase** (`firestore.rules`, `storage.rules`, `database.rules.json`) | A rule that lets more people in than before, per operation (read, list, create, update, delete): from the data's owner to any signed-in user, or to anyone at all. "Test mode" rules (`request.time < timestamp.date(...)`, `now < ...`) count as open. A new rule open to everyone, like a catch-all `/{document=**}`. Functions in the rules are followed. If the app uses Firebase but keeps no rules file, `/pawl:init` says so. |
 | **New routes** (warning) | A new route with no auth check, when its nearest neighbours (same file, then same folder or URL prefix, then the whole project) all have one. Protection by Next.js middleware counts. Quiet if the area already has a public route. |
 | **Secrets** | A provider key written into a file (Stripe, OpenAI, Anthropic, AWS, GitHub, Slack, Supabase secret and `service_role` keys, SendGrid, Groq, Hugging Face, private keys). A secret-looking variable with a browser-public prefix (`NEXT_PUBLIC_`, `VITE_`, `REACT_APP_`, `EXPO_PUBLIC_`, `NUXT_PUBLIC_`, `GATSBY_`, SvelteKit `PUBLIC_`), which ships it to every visitor. A credential in a `.env` file that git does not ignore or already tracks. Files git ignores are left alone. The baseline stores a short hash, never the key. |
 
-Frameworks: **Next.js (App Router), Express, FastAPI, Flask, Django**, plus Supabase.
-Languages: TypeScript, JavaScript, Python, SQL.
+Frameworks: **Next.js (App Router), Express, FastAPI, Flask, Django**, plus Supabase and Firebase.
+Languages: TypeScript, JavaScript, Python, SQL, Firebase rules.
 
 Moving a protection somewhere else, renaming a variable, or reformatting a check is **not** flagged. Removing it, or making it weaker, is.
 
@@ -65,8 +90,14 @@ pawl is a ratchet, not a scanner. It mostly guards controls that already exist. 
 - The new-route check compares a route to its neighbours; in a project where no route checks auth yet, there is nothing to compare to and it stays quiet.
 - Secrets are recognised by the formats their providers publish. A password or a key with no fixed prefix is only caught when it sits in a `.env` file under a credential-like name. pawl does not search git history: a key that was committed before is still in it, so replace it at the provider.
 - Secrets pawl finds at `/pawl:init` are reported but not blocked, like everything else that is already there.
+- Firebase rules edited only in the Firebase console are invisible to pawl; keep them in the repository (`firebase init firestore`). pawl judges who a condition lets in from its shape: `true` and test mode are open, `request.auth != null` is any signed-in user, anything that looks at the user's id or the data counts as restricted. It does not check that such a condition is actually correct.
+- The git hook and `pawl check` look at the files on disk, not only what is staged.
 - A file pawl cannot parse is reported as "not checked" and **never treated as safe**. If a tracked file has a syntax error at commit time, the commit is blocked.
 - The guard against Claude changing the baseline stops mistakes and well-meaning shortcuts. It is not tamper-proof against a determined workaround; review `.pawl/` changes in your commits like any other code.
+
+## Updates
+
+pawl updates when its version number changes; see [CHANGELOG.md](CHANGELOG.md). Run `/plugin marketplace update pawl` to fetch the latest. After an update, run `/pawl:git-hook` again if you use the git hook, because the plugin's folder moves with each version.
 
 ## When something looks wrong
 

@@ -51,6 +51,20 @@ export type Control =
     }
   | {
       /**
+       * One `match` block of Firebase security rules (Firestore or Storage), or one node of
+       * Realtime Database rules. Rules not mentioned deny, so a missing operation is closed.
+       */
+      kind: "firebase-rule";
+      id: string; // e.g. "firestore.rules#/users/{userId}"
+      file: string;
+      service: "firestore" | "storage" | "database";
+      /** The document path the block guards, without the standard /databases/{db}/documents prefix. */
+      path: string;
+      /** Who may do each operation. Several allow statements for one operation are OR'ed: the loosest wins. */
+      access: Partial<Record<FirebaseOp, FirebaseAccess>>;
+    }
+  | {
+      /**
        * Not a protection but an exposure: a secret somewhere it can leak. Recorded so init can
        * report the ones that already exist; a new one is a regression, and one that goes away is fine.
        * Never holds the secret itself, only a short hash of it (in the id) and a masked preview.
@@ -65,6 +79,15 @@ export type Control =
       /** Enough to find it (`sk_live_…9f2c`), never enough to use it. */
       preview?: string;
     };
+
+export type FirebaseOp = "get" | "list" | "create" | "update" | "delete";
+/**
+ * closed: nobody (`if false`). restricted: depends on who is asking or what the data says.
+ * signed-in: any logged-in user, and anyone can sign up. open: everyone, including Firebase's
+ * "test mode" rule that is open until a date.
+ */
+export type FirebaseAccess = "closed" | "restricted" | "signed-in" | "open";
+export const FIREBASE_RANK: Record<FirebaseAccess, number> = { closed: 0, restricted: 1, "signed-in": 2, open: 3 };
 
 export interface Baseline {
   version: number;

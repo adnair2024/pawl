@@ -12,18 +12,19 @@ import { nextMiddleware } from "../src/inventory/nextMiddleware";
 import { nextRoutes } from "../src/inventory/nextRoutes";
 import { pyHeaders } from "../src/inventory/pyHeaders";
 import { secrets } from "../src/inventory/secrets";
+import { firebaseRules } from "../src/inventory/firebaseRules";
 import { supabaseRls } from "../src/inventory/supabaseRls";
 
 // The lazy wrappers repeat each reader's `handles` so it can answer without loading the reader.
 // If the two ever disagree a file would be silently skipped, so compare them on many paths.
-const real = [nextRoutes, expressRoutes, fastapiRoutes, flaskRoutes, djangoRoutes, supabaseRls, jsHeaders, pyHeaders, nextMiddleware, secrets];
+const real = [nextRoutes, expressRoutes, fastapiRoutes, flaskRoutes, djangoRoutes, supabaseRls, jsHeaders, pyHeaders, nextMiddleware, firebaseRules, secrets];
 const paths = [
   "app/api/x/route.ts", "src/app/page.tsx", "lib/a.js", "server.mjs", "server.cjs", "types.d.ts", "comp.jsx",
   "a.py", "pkg/__init__.py", "tests/test_a.py", "test_a.py", "a_test.py", "conftest.py", "app/tests/x.ts", "x.test.ts", "x.spec.js",
   "supabase/migrations/1_init.sql", "apps/web/supabase/migrations/2.sql", "supabase/seed.sql", "db/schema.sql",
   "vercel.json", "public/_headers", "package.json", "README.md", "middleware.ts", "src/middleware.ts", "proxy.ts",
   "fixtures/a.js", "app/fixtures/b.py", "a.json", ".pawl/baseline.json",
-  ".env", ".env.local", "apps/web/.env.production", ".env.example", ".gitignore", "pnpm-lock.yaml", "vendor.min.js", "config.yaml", "notes.txt",
+  "firestore.rules", "storage.rules", "database.rules.json", "apps/web/firestore.rules", "rules.json", ".env", ".env.local", "apps/web/.env.production", ".env.example", ".gitignore", "pnpm-lock.yaml", "vendor.min.js", "config.yaml", "notes.txt",
 ];
 
 describe("lazy inventorier wrappers", () => {

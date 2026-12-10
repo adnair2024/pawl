@@ -1,0 +1,30 @@
+name: pawl
+description: Fail a pull request that weakens a security protection or leaks a secret, against the .pawl/ baseline in the repository.
+branding:
+  icon: shield
+  color: gray-dark
+inputs:
+  base:
+    description: Git ref to compare the committed baseline with, to catch one lowered without an accepted reason. Defaults to the pull request's target branch; on a push, the previous commit.
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+    - name: Install pawl
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: npm ci --omit=dev --no-audit --no-fund --silent
+    - name: Check security protections
+      shell: bash
+      env:
+        BASE: ${{ inputs.base || (github.base_ref && format('origin/{0}', github.base_ref)) || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || '' }}
+      run: |
+        if [ -n "$BASE" ]; then
+          node --liftoff-only "$GITHUB_ACTION_PATH/dist/cli.js" check --base "$BASE"
+        else
+          node --liftoff-only "$GITHUB_ACTION_PATH/dist/cli.js" check
+        fi

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readBaseline } from "./baseline";
 import { compare } from "./compare";
+import { hookInstalled } from "./gitHook";
 import { ledgerPath, type LedgerEntry } from "./ledger";
 import type { Baseline } from "./types";
 
@@ -20,14 +21,17 @@ const segments = (cmd: string): string[] => cmd.split(/&&|\|\||[;|\n]/).map((x) 
  * Only the user may lower the baseline, so Claude is kept away from the accept path
  * and from the files that record it. This stops mistakes, not a determined bypass.
  */
-export function guardReason(tool: string | undefined, input: { file_path?: string; command?: string }): string | null {
+export function guardReason(tool: string | undefined, input: { file_path?: string; command?: string }, root?: string): string | null {
   if (input.file_path && /(^|[\\/])\.pawl([\\/]|$)/.test(input.file_path)) {
     return `pawl: .pawl/ holds the security baseline and accepted-change log; editing it by hand would hide weakened protections. ${ASK_USER}`;
   }
   const cmd = input.command;
   if (tool === "Bash" && cmd) {
-    if (/\bcli\.js\b[^|;&\n]*\b(accept|init)\b|\bpawl\s+(accept|init)\b/.test(cmd)) {
+    if (/\bcli\.js\b[^|;&\n]*\b(accept|init)\b|\bpawl\s+(accept|init)\b|\b(cli\.js|pawl)\s+config\s+\S/.test(cmd)) {
       return `pawl: only the user may accept a weakened protection or re-snapshot the baseline. ${ASK_USER}`;
+    }
+    if (/\b(cli\.js|pawl)\s+git-hook\b[^|;&\n]*--remove/.test(cmd)) {
+      return `pawl: only the user may turn off the git hook. Ask them to run /pawl:git-hook --remove themselves. Do not work around this.`;
     }
     // Any segment that touches .pawl must be a plain read, with no redirect into it.
     const risky = segments(cmd).some((seg) => /\.pawl\b/.test(seg) && (!READ_ONLY.test(seg) || />/.test(seg.replace(/2>&1|2>\/dev\/null/g, ""))));
@@ -35,12 +39,18 @@ export function guardReason(tool: string | undefined, input: { file_path?: strin
       return `pawl: .pawl/ holds the security baseline and accepted-change log; changing it from the shell would hide weakened protections. ${ASK_USER}`;
     }
   }
+  // Once the user installed pawl's git hook, keep Claude from removing or sidestepping it.
+  if (root && hookInstalled(root)) {
+    const HOOK = /\.git[\\/]hooks[\\/]pre-commit\b|\bhooks[\\/]pre-commit\b|core\.hooksPath/;
+    const touches = input.file_path ? HOOK.test(input.file_path) : tool === "Bash" && !!cmd && segments(cmd).some((seg) => HOOK.test(seg) && !READ_ONLY.test(seg) && !/^\s*git\s+config\s+(--get|--list|-l)\b/.test(seg));
+    if (touches) return "pawl: the git pre-commit hook was installed by the user so that every commit is checked. Do not change, move or bypass it; if it is in the way, tell the user and let them decide.";
+  }
   return null;
 }
 
-const gitShow = (root: string, path: string): string | null => {
+export const gitShow = (root: string, path: string, ref = "HEAD"): string | null => {
   try {
-    return execFileSync("git", ["show", `HEAD:${path}`], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    return execFileSync("git", ["show", `${ref}:${path}`], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   } catch {
     return null; // no commit yet, file untracked, or git missing: nothing to compare
   }
@@ -49,11 +59,11 @@ const gitShow = (root: string, path: string): string | null => {
 const parseLedger = (text: string): string[] => text.split("\n").filter(Boolean);
 
 /**
- * Controls the working baseline lowered compared to the last commit without a new
- * ledger entry explaining why. Catches hand-edited baselines that skipped the hook.
+ * Controls the working baseline lowered compared to `ref` (the last commit, or a pull request's
+ * base branch) without a new ledger entry explaining why. Catches hand-edited baselines.
  */
-export function unexplainedBaselineChanges(root: string): string[] {
-  const head = gitShow(root, ".pawl/baseline.json");
+export function unexplainedBaselineChanges(root: string, ref = "HEAD"): string[] {
+  const head = gitShow(root, ".pawl/baseline.json", ref);
   if (!head) return [];
   let before: Baseline;
   try {
@@ -66,7 +76,7 @@ export function unexplainedBaselineChanges(root: string): string[] {
 
   let accepted = new Set<string>();
   try {
-    const old = new Set(parseLedger(gitShow(root, ".pawl/ledger.jsonl") ?? ""));
+    const old = new Set(parseLedger(gitShow(root, ".pawl/ledger.jsonl", ref) ?? ""));
     accepted = new Set(
       parseLedger(readFileSync(ledgerPath(root), "utf8"))
         .filter((l) => !old.has(l))

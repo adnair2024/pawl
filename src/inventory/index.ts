@@ -43,6 +43,7 @@ export const inventoriers: Inventorier[] = [
   lazy("js-headers", (p) => (JS_AND_CJS.test(p) || /(^|\/)(vercel\.json|_headers)$/.test(p)) && !isTestPath(p), () => load(() => require("./jsHeaders") as typeof import("./jsHeaders"), () => import("./jsHeaders.js")).then((m) => m.jsHeaders)),
   lazy("py-headers", (p) => PY.test(p) && !isTestPath(p), () => load(() => require("./pyHeaders") as typeof import("./pyHeaders"), () => import("./pyHeaders.js")).then((m) => m.pyHeaders)),
   lazy("next-middleware", (p) => JS.test(p), () => load(() => require("./nextMiddleware") as typeof import("./nextMiddleware"), () => import("./nextMiddleware.js")).then((m) => m.nextMiddleware)),
+  lazy("firebase-rules", (p) => /(^|\/)[^/]+\.rules$/.test(p) || /(^|\/)[^/]*\.rules\.json$/.test(p), () => load(() => require("./firebaseRules") as typeof import("./firebaseRules"), () => import("./firebaseRules.js")).then((m) => m.firebaseRules)),
   lazy("secrets", (p) => handlesSecrets(p), () => load(() => require("./secrets") as typeof import("./secrets"), () => import("./secrets.js")).then((m) => m.secrets)),
 ];
 

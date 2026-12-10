@@ -54,6 +54,15 @@
             "timeout": 180
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -d \"${CLAUDE_PLUGIN_ROOT}/node_modules/@ast-grep/napi\" ] || node --liftoff-only \"${CLAUDE_PLUGIN_ROOT}/dist/cli.js\" hook session-start",
+            "timeout": 60
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [

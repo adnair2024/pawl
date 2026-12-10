@@ -85,8 +85,9 @@ function ratchet(baseline, current, regressed) {
     const controls = baseline.controls
         .filter((c) => c.kind !== "secret" || now.has(c.id))
         .map((c) => (regressed.has(c.id) ? c : (now.get(c.id) ?? c)));
+    // A new control can itself be the regression (a leaked secret, an open Firebase rule): never adopt those.
     for (const c of current)
-        if (!known.has(c.id))
+        if (!known.has(c.id) && !regressed.has(c.id))
             controls.push(c);
     return { ...baseline, controls };
 }

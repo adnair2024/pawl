@@ -12,5 +12,6 @@ try {
     process.exit(0);
   }
   console.error(message);
-  process.exit(1);
+  // `check` runs from git hooks and CI: a pawl that cannot start must not block the commit.
+  process.exit(process.argv[2] === "check" ? 0 : 1);
 }

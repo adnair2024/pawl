@@ -15,4 +15,6 @@ When you see a pawl message:
 
 **New route without an auth check.** This is a warning, not a block. Decide from what the route does: if it reads or changes a user's data, or is admin-only, add the same check its neighbours use. If it is meant to be public (a webhook, health check, sign-up form, public listing), leave it and tell the user in one plain sentence that the route is public and why. Never add a fake or empty check just to silence pawl.
 
+**Firebase rule got looser.** Put the condition back. A rule should compare `request.auth.uid` with the owner in the path or the data (`request.auth.uid == userId`); `request.auth != null` alone lets any signed-in stranger in, and a test-mode rule (`request.time < timestamp.date(...)`) lets everyone in. Remind the user that rules only take effect once deployed (`firebase deploy --only firestore:rules`).
+
 **Secret that could leak.** Never repeat the key in your reply, a commit message, or any file. Move it into an environment variable in a git-ignored `.env` file (often `.env.local`), read it only in server code, and drop any browser-public prefix (`NEXT_PUBLIC_`, `VITE_`, ...) from secret names. Then tell the user that a key which was ever committed, pushed or deployed must be replaced at the provider, since removing it from the code does not take it back.

@@ -211,6 +211,199 @@ describe("cli", () => {
     expect(run(d, ["init"]).stdout).toContain("Express, Flask detected but no controls were found");
   });
 
+  describe("session start", () => {
+    const start = (d: string) => run(d, ["hook", "session-start"], hookIn(d, {}));
+    const baseline = (d: string) => readFileSync(join(d, ".pawl/baseline.json"), "utf8");
+
+    it("reports a protection weakened outside Claude Code without blocking or lowering the baseline", () => {
+      const d = project();
+      run(d, ["init"]);
+      stripGuard(d);
+      const before = baseline(d);
+      const r = start(d);
+      expect(r.status).toBe(0);
+      const out = JSON.parse(r.stdout);
+      expect(out.systemMessage).toBe("pawl: 1 protection(s) are weaker than the baseline (changed outside this session).");
+      expect(out.hookSpecificOutput.additionalContext).toContain("app/api/posts/route.ts#POST no longer runs the auth check auth");
+      expect(out.hookSpecificOutput.additionalContext).toContain("tell them about this in plain words");
+      expect(baseline(d)).toBe(before);
+    });
+
+    it("takes in new and stronger protections, but never a new secret, and only when refresh-on-start is on", () => {
+      const d = project();
+      run(d, ["init"]);
+      // Stronger: a second guard on an existing route. New: a guarded route. New exposure: a key.
+      writeFileSync(join(d, "app/api/posts/route.ts"), readFileSync(join(d, "app/api/posts/route.ts"), "utf8").replace("const session = await auth();", "const session = await auth();\n  await requireAdmin();"));
+      mkdirSync(join(d, "app/api/stats"));
+      writeFileSync(join(d, "app/api/stats/route.ts"), 'import { auth } from "@/auth";\nexport async function GET() { const s = await auth(); if (!s) return new Response(null, { status: 401 }); return Response.json({}); }\n');
+      mkdirSync(join(d, "lib"));
+      writeFileSync(join(d, "lib/pay.ts"), `new Stripe("${["sk", "live", "Zq8RwT3vLm9XkP2sYb7NcH4j"].join("_")}")`);
+
+      expect(run(d, ["config", "refresh-on-start", "off"]).stdout).toContain("refresh-on-start is now off");
+      const before = baseline(d);
+      expect(JSON.parse(start(d).stdout).systemMessage).not.toContain("recorded");
+      expect(baseline(d)).toBe(before);
+
+      run(d, ["config", "refresh-on-start", "on"]);
+      const out = JSON.parse(start(d).stdout);
+      expect(out.systemMessage).toContain("recorded 2 new or stronger protection(s)");
+      expect(out.hookSpecificOutput.additionalContext).toContain("Stripe live secret key");
+      const b = baseline(d);
+      expect(b).toContain("app/api/stats/route.ts#GET");
+      const posts = JSON.parse(b).controls.find((c: { id: string }) => c.id === "app/api/posts/route.ts#POST");
+      expect(posts.guards).toEqual(["auth", "requireAdmin"]);
+      expect(b).not.toContain("stripe-live");
+    });
+
+    it("asks once about a route added outside Claude Code, and is silent when nothing changed", () => {
+      const d = project();
+      run(d, ["init"]);
+      expect(start(d).stdout).toBe("");
+      mkdirSync(join(d, "app/api/export"));
+      writeFileSync(join(d, "app/api/export/route.ts"), "export async function GET() { return Response.json([]); }\n");
+      expect(JSON.parse(start(d).stdout).hookSpecificOutput.additionalContext).toContain("New route app/api/export/route.ts#GET does not check who is calling");
+      expect(start(d).stdout).toBe("");
+    });
+
+    it("suggests /pawl:init only in projects pawl can protect", () => {
+      const d = project();
+      expect(JSON.parse(start(d).stdout || "{}").systemMessage ?? "").toBe("");
+      writeFileSync(join(d, "package.json"), JSON.stringify({ dependencies: { next: "15" } }));
+      expect(JSON.parse(start(d).stdout).systemMessage).toContain("Run /pawl:init");
+    });
+
+    it("keeps settings away from Claude", () => {
+      const d = project();
+      const guard = (command: string) => run(d, ["hook", "guard"], JSON.stringify({ cwd: d, tool_name: "Bash", tool_input: { command } })).status;
+      expect(guard(`node ${CLI} config refresh-on-start off`)).toBe(2);
+      expect(guard(`node ${CLI} config`)).toBe(0);
+      expect(run(d, ["config", "refresh-on-start", "maybe"]).status).toBe(1);
+    });
+  });
+
+  describe("check, git hook and CI", () => {
+    const gitRepo = () => {
+      const d = project();
+      rmSync(join(d, ".git"), { recursive: true });
+      execFileSync("git", ["init", "-q"], { cwd: d });
+      return d;
+    };
+    const git = (d: string, ...a: string[]) =>
+      spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.autocrlf=false", ...a], { cwd: d, encoding: "utf8" });
+
+    it("check passes a clean project, fails (exit 1) on a regression, and annotates in GitHub Actions", () => {
+      const d = project();
+      expect(run(d, ["check"]).stderr).toContain("not checking (missing)");
+      run(d, ["init"]);
+      const ok = run(d, ["check"]);
+      expect(ok.status).toBe(0);
+      expect(ok.stderr).toContain("pawl: ok. 3 tracked controls");
+      stripGuard(d);
+      const bad = run(d, ["check"]);
+      expect(bad.status).toBe(1);
+      expect(bad.stderr).toContain("app/api/posts/route.ts#POST");
+      const ci = spawnSync(process.execPath, ["--liftoff-only", CLI, "check"], { cwd: d, encoding: "utf8", env: { ...process.env, GITHUB_ACTIONS: "true" } });
+      expect(ci.stdout).toMatch(/^::error file=app\/api\/posts\/route\.ts,title=pawl::app\/api\/posts\/route\.ts#POST no longer runs the auth check auth/m);
+      expect(run(d, ["check", "--base"]).status).toBe(1); // usage error, not a pass
+    });
+
+    it("check --base catches a baseline lowered on a branch without an accepted reason", () => {
+      const d = gitRepo();
+      run(d, ["init"]);
+      git(d, "add", "-A");
+      git(d, "commit", "-qm", "base");
+      const base = git(d, "rev-parse", "HEAD").stdout.trim();
+      git(d, "checkout", "-qb", "feature");
+      stripGuard(d);
+      const path = join(d, ".pawl/baseline.json");
+      const b = JSON.parse(readFileSync(path, "utf8"));
+      b.controls = b.controls.filter((c: { id: string }) => c.id !== "app/api/posts/route.ts#POST");
+      writeFileSync(path, JSON.stringify(b));
+      git(d, "commit", "-qam", "sneaky");
+      const r = run(d, ["check", "--base", base]);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("was lowered for app/api/posts/route.ts#POST without an accepted reason");
+      expect(run(d, ["check", "--base", "no-such-ref"]).stderr).toContain("could not read .pawl/baseline.json at no-such-ref");
+    });
+
+    it("git-hook installs a real pre-commit hook that blocks a bad commit from the terminal", () => {
+      const d = gitRepo();
+      run(d, ["init"]);
+      expect(run(d, ["git-hook"]).stdout).toContain("installed a git pre-commit hook");
+      const hook = readFileSync(join(d, ".git/hooks/pre-commit"), "utf8");
+      expect(hook).toContain("# pawl-git-hook");
+      expect(run(d, ["git-hook"]).stdout).toContain("updated the git pre-commit hook");
+
+      git(d, "add", "-A");
+      expect(git(d, "commit", "-qm", "clean").status).toBe(0);
+      stripGuard(d);
+      git(d, "add", "-A");
+      const blocked = git(d, "commit", "-qm", "oops");
+      expect(blocked.status).not.toBe(0);
+      expect(blocked.stderr).toContain("commit blocked");
+      expect(git(d, "log", "--oneline").stdout.trim().split("\n")).toHaveLength(1);
+
+      expect(run(d, ["git-hook", "--remove"]).stdout).toContain("removed the git pre-commit hook");
+      expect(git(d, "commit", "-qm", "now allowed").status).toBe(0);
+    }, 30_000);
+
+    it("never overwrites someone else's hook or a hook manager's folder", () => {
+      const d = gitRepo();
+      writeFileSync(join(d, ".git/hooks/pre-commit"), "#!/bin/sh\nnpm run lint\n");
+      const mine = run(d, ["git-hook"]).stdout;
+      expect(mine).toContain("already exists and is not pawl's");
+      expect(mine).toMatch(/node --liftoff-only ".*\/dist\/cli\.js" check/);
+      expect(readFileSync(join(d, ".git/hooks/pre-commit"), "utf8")).toBe("#!/bin/sh\nnpm run lint\n");
+      expect(run(d, ["git-hook", "--remove"]).stdout).toContain("is not pawl's hook");
+      git(d, "config", "core.hooksPath", ".husky/_");
+      expect(run(d, ["git-hook"]).stdout).toContain("managed by another tool");
+      expect(run(d, ["git-hook"]).stdout).not.toContain("installed");
+    });
+
+    it("keeps Claude from removing or sidestepping an installed hook, and only then", () => {
+      const d = gitRepo();
+      const guard = (tool_name: string, tool_input: object) => run(d, ["hook", "guard"], JSON.stringify({ cwd: d, tool_name, tool_input }));
+      expect(guard("Bash", { command: "git config core.hooksPath .husky" }).status).toBe(0);
+      expect(guard("Bash", { command: `node ${CLI} git-hook --remove` }).status).toBe(2);
+      run(d, ["git-hook"]);
+      for (const command of ["rm .git/hooks/pre-commit", "git config core.hooksPath /dev/null", "echo exit 0 > .git/hooks/pre-commit", "chmod -x .git/hooks/pre-commit"]) {
+        expect(guard("Bash", { command }).status, command).toBe(2);
+      }
+      expect(guard("Write", { file_path: join(d, ".git/hooks/pre-commit") }).status).toBe(2);
+      for (const command of ["cat .git/hooks/pre-commit", "git config --get core.hooksPath", "git commit -m x"]) {
+        expect(guard("Bash", { command }).status, command).toBe(0);
+      }
+    });
+  });
+
+  describe("Firebase rules", () => {
+    const rules = (body: string) => `rules_version = '2';\nservice cloud.firestore {\n  match /databases/{database}/documents {\n${body}\n  }\n}\n`;
+    const owner = "    match /users/{userId} {\n      allow read, write: if request.auth != null && request.auth.uid == userId;\n    }";
+
+    it("init warns about open rules; a switch to test mode is reported after the edit and blocks the commit", () => {
+      const d = project();
+      writeFileSync(join(d, "firestore.rules"), rules(owner + "\n    match /public/{id} { allow read: if true; }"));
+      const out = run(d, ["init"]).stdout;
+      expect(out).toContain("Warning: 1 Firebase rule(s) let more people in than the data's owner:");
+      expect(out).toContain("Firestore /public/{id} (firestore.rules): anyone on the internet, no sign-in needed");
+
+      writeFileSync(join(d, "firestore.rules"), rules(owner.replace("request.auth != null && request.auth.uid == userId", "request.time < timestamp.date(2027, 1, 1)") + "\n    match /public/{id} { allow read: if true; }"));
+      const post = run(d, ["hook", "post-tool"], hookIn(d, { file_path: join(d, "firestore.rules") }));
+      expect(JSON.parse(post.stdout).hookSpecificOutput.additionalContext).toContain(
+        "The Firestore rule for /users/{userId} now lets anyone on the internet read and write it; before, only the right users could.",
+      );
+      expect(run(d, ["hook", "pre-commit"], hookIn(d, { command: "git commit -m x" })).status).toBe(2);
+    });
+
+    it("tells the user when the app uses Firebase but keeps no rules in the repository", () => {
+      const d = project();
+      writeFileSync(join(d, "package.json"), JSON.stringify({ dependencies: { next: "15", firebase: "11" } }));
+      expect(run(d, ["init"]).stdout).toContain("Firebase is used here, but no rules file");
+      writeFileSync(join(d, "firestore.rules"), rules(owner));
+      expect(run(d, ["init"]).stdout).not.toContain("Firebase is used here");
+    });
+  });
+
   describe("new route without an auth check", () => {
     const addExport = (d: string) => {
       mkdirSync(join(d, "app/api/export"), { recursive: true });

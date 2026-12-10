@@ -24,3 +24,12 @@ jobs:
       - run: npm test
       - name: dist/ is up to date
         run: git diff --exit-code -- dist
+
+  # pawl checking its own repository through the published action, so the action itself is tested.
+  action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./

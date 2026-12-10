@@ -26,7 +26,7 @@ const read = (root, file) => {
     }
 };
 function detectFrameworks(root) {
-    const out = { supported: [], unsupported: [] };
+    const out = { supported: [], unsupported: [], firebase: false };
     let deps = [];
     try {
         const pkg = JSON.parse(read(root, "package.json") || "{}");
@@ -35,6 +35,7 @@ function detectFrameworks(root) {
     catch {
         /* unreadable package.json: report nothing rather than guess */
     }
+    out.firebase = deps.some((d) => d === "firebase" || d === "firebase-admin" || d.startsWith("@react-native-firebase/")) || read(root, "firebase.json") !== "";
     for (const d of deps) {
         if (SUPPORTED_JS[d])
             out.supported.push(SUPPORTED_JS[d]);

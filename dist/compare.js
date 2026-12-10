@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.compare = compare;
+const types_1 = require("./types");
 const ORIGIN_RANK = { none: 0, allowlist: 1, reflect: 2, wildcard: 3 };
 /**
  * Compare a baseline against the current inventory. Only reports controls
@@ -16,8 +17,8 @@ function compare(baseline, current, scope) {
         const after = now.get(before.id);
         if (!after) {
             // No CORS rule at all means same-origin only, which is stricter, so it is not a loss.
-            // A secret that is gone is a fix, not a loss.
-            if (before.kind !== "cors" && before.kind !== "secret")
+            // A secret that is gone is a fix, not a loss. So is a Firebase rule: what no rule allows is denied.
+            if (before.kind !== "cors" && before.kind !== "secret" && before.kind !== "firebase-rule")
                 out.push(removed(before));
             continue;
         }
@@ -52,6 +53,21 @@ function compare(baseline, current, scope) {
             restore: `Add ALTER TABLE ${tableOf(c.id)} ENABLE ROW LEVEL SECURITY; and a policy for who may access it. ${accept(c.id)}`,
         });
     }
+    // A new Firebase rule that lets anyone in (often "test mode", or a catch-all /{document=**}).
+    for (const c of current) {
+        if (c.kind !== "firebase-rule" || known.has(c.id) || (scope && !scope.has(c.file)))
+            continue;
+        const open = opsAt(c.access, "open");
+        if (open.length === 0)
+            continue;
+        out.push({
+            controlId: c.id,
+            file: c.file,
+            kind: c.kind,
+            summary: `New ${SERVICE[c.service]} rule for ${c.path} in ${c.file} lets anyone on the internet ${verbs(open)} it, no sign-in needed.`,
+            restore: `${tighten(c.service)} ${accept(c.id)}`,
+        });
+    }
     // A secret written somewhere it can leak. Ones that existed at baseline were reported by init.
     for (const c of current) {
         if (c.kind !== "secret" || known.has(c.id) || (scope && !scope.has(c.file)))
@@ -83,6 +99,25 @@ function secretRegression(c) {
         restore: `Move it into an environment variable in a git-ignored .env file and read it from process.env (os.environ in Python) in server code only. If it was ever committed or pushed, treat it as leaked and replace it at the provider. ${accept(c.id)}`,
     };
 }
+const SERVICE = { firestore: "Firestore", storage: "Firebase Storage", database: "Realtime Database" };
+const WHO = {
+    closed: "nobody",
+    restricted: "only the right users",
+    "signed-in": "any signed-in user (and anyone can sign up)",
+    open: "anyone on the internet",
+};
+const opsAt = (access, level) => Object.keys(access).filter((op) => access[op] === level);
+/** ["get", "list", "update"] reads as "read and update". */
+function verbs(ops) {
+    const words = [
+        ...(ops.includes("get") && ops.includes("list") ? ["read"] : ops.filter((o) => o === "get" || o === "list")),
+        ...(["create", "update", "delete"].every((o) => ops.includes(o)) ? ["write"] : ops.filter((o) => o === "create" || o === "update" || o === "delete")),
+    ];
+    return words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}` : (words[0] ?? "use");
+}
+const tighten = (service) => service === "database"
+    ? 'Require the owner, for example ".read": "auth != null && auth.uid === $uid".'
+    : "Require the user who owns the data, for example allow read, write: if request.auth != null && request.auth.uid == userId; and never ship a test-mode rule (request.time < timestamp.date(...)).";
 /** Control ids for tables in a nested Supabase project look like "apps/web/supabase:public.users". */
 const tableOf = (id) => id.split(":").pop() ?? id;
 const accept = (id) => `If this is intended, run: /pawl:accept ${id} "<reason>"`;
@@ -206,5 +241,22 @@ function weaker(b, a) {
             return null; // presence is checked via removal above
         case "secret":
             return null; // the same exposure as at baseline; new ones are found above
+        case "firebase-rule": {
+            const x = a;
+            const ops = [...new Set([...Object.keys(b.access), ...Object.keys(x.access)])];
+            const looser = ops.filter((op) => types_1.FIREBASE_RANK[x.access[op] ?? "closed"] > types_1.FIREBASE_RANK[b.access[op] ?? "closed"]);
+            if (looser.length === 0)
+                return null;
+            // Name the loosest change first: that is the one that matters.
+            const worst = looser.reduce((m, op) => (types_1.FIREBASE_RANK[x.access[op] ?? "closed"] > types_1.FIREBASE_RANK[x.access[m] ?? "closed"] ? op : m));
+            const now = x.access[worst] ?? "closed";
+            const was = b.access[worst] ?? "closed";
+            const sameLevel = looser.filter((op) => x.access[op] === now && (b.access[op] ?? "closed") === was);
+            return {
+                ...base,
+                summary: `The ${SERVICE[b.service]} rule for ${b.path} now lets ${WHO[now]} ${verbs(sameLevel)} it; before, ${WHO[was]} could.${looser.length > sameLevel.length ? " Other operations on it got looser too." : ""}`,
+                restore: `Restore the original condition in ${b.file}. ${tighten(b.service)} ${accept(b.id)}`,
+            };
+        }
     }
 }
