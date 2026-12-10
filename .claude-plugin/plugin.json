@@ -1,7 +1,7 @@
 {
   "name": "pawl",
   "version": "0.1.0",
-  "description": "Stops AI-assisted edits from silently weakening an app's security controls (auth guards, RLS, CORS, headers).",
+  "description": "Stops AI-assisted edits from silently weakening an app's security controls (auth guards, RLS, CORS, headers), and catches new unprotected routes and leaked secrets.",
   "author": {
     "name": "Ashwin Nair"
   },

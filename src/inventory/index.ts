@@ -43,9 +43,11 @@ export const inventoriers: Inventorier[] = [
   lazy("js-headers", (p) => (JS_AND_CJS.test(p) || /(^|\/)(vercel\.json|_headers)$/.test(p)) && !isTestPath(p), () => load(() => require("./jsHeaders") as typeof import("./jsHeaders"), () => import("./jsHeaders.js")).then((m) => m.jsHeaders)),
   lazy("py-headers", (p) => PY.test(p) && !isTestPath(p), () => load(() => require("./pyHeaders") as typeof import("./pyHeaders"), () => import("./pyHeaders.js")).then((m) => m.pyHeaders)),
   lazy("next-middleware", (p) => JS.test(p), () => load(() => require("./nextMiddleware") as typeof import("./nextMiddleware"), () => import("./nextMiddleware.js")).then((m) => m.nextMiddleware)),
+  lazy("secrets", (p) => handlesSecrets(p), () => load(() => require("./secrets") as typeof import("./secrets"), () => import("./secrets.js")).then((m) => m.secrets)),
 ];
 
 import { isTestPath } from "../files";
+import { handlesSecrets } from "./secretFiles";
 
 export const isTracked = (relPath: string): boolean => inventoriers.some((i) => i.handles(relPath));
 

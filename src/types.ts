@@ -48,6 +48,22 @@ export type Control =
       file: string;
       lang: Lang;
       header: string;
+    }
+  | {
+      /**
+       * Not a protection but an exposure: a secret somewhere it can leak. Recorded so init can
+       * report the ones that already exist; a new one is a regression, and one that goes away is fine.
+       * Never holds the secret itself, only a short hash of it (in the id) and a masked preview.
+       */
+      kind: "secret";
+      id: string; // e.g. "lib/pay.ts#stripe-live:1a2b3c4d5e6f", "public-env:NEXT_PUBLIC_OPENAI_API_KEY", ".env#env:STRIPE_SECRET_KEY"
+      file: string;
+      /** hardcoded: a key written into a file; public-env: a secret-looking variable with a browser-public prefix; env-file: a secret in a .env file git does not ignore. */
+      what: "hardcoded" | "public-env" | "env-file";
+      /** What it is, in words: "Stripe live secret key", "NEXT_PUBLIC_OPENAI_API_KEY". */
+      label: string;
+      /** Enough to find it (`sk_live_…9f2c`), never enough to use it. */
+      preview?: string;
     };
 
 export interface Baseline {

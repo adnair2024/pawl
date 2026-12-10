@@ -14,6 +14,7 @@ const compare_1 = require("./compare");
 const files_1 = require("./files");
 const inventory_1 = require("./inventory");
 const ledger_1 = require("./ledger");
+const newRoutes_1 = require("./newRoutes");
 const types_1 = require("./types");
 /** Nearest ancestor holding `.pawl` or `.git`; falls back to `start`. */
 function findRoot(start) {
@@ -57,7 +58,8 @@ async function check(root, baseline, files) {
     }
     // Plain comparison: localeCompare loads the ICU collator, ~40ms we cannot spend in a hook.
     regressions.sort((a, b) => (a.controlId < b.controlId ? -1 : a.controlId > b.controlId ? 1 : 0));
-    return { regressions, unparsed: current.unparsed, current };
+    const notices = (0, newRoutes_1.unprotectedNewRoutes)(readable, current.controls.filter((c) => !broken.has(c.file)), scope);
+    return { regressions, notices, unparsed: current.unparsed, current };
 }
 async function init(root) {
     const inv = await scanAll(root);
@@ -73,12 +75,16 @@ async function init(root) {
 }
 /**
  * Move the baseline forward only: add new controls and adopt controls that are the same
- * or stronger. Anything regressed or missing stays as it was.
+ * or stronger. Anything regressed or missing stays as it was, except a secret that is gone:
+ * that is a fix, and forgetting it means it is reported if it ever comes back.
+ * `current` must come from a full scan.
  */
 function ratchet(baseline, current, regressed) {
     const now = new Map(current.map((c) => [c.id, c]));
     const known = new Set(baseline.controls.map((c) => c.id));
-    const controls = baseline.controls.map((c) => (regressed.has(c.id) ? c : (now.get(c.id) ?? c)));
+    const controls = baseline.controls
+        .filter((c) => c.kind !== "secret" || now.has(c.id))
+        .map((c) => (regressed.has(c.id) ? c : (now.get(c.id) ?? c)));
     for (const c of current)
         if (!known.has(c.id))
             controls.push(c);

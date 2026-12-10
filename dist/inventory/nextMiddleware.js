@@ -6,6 +6,7 @@ exports.factsForMiddleware = factsForMiddleware;
 const node_fs_1 = require("node:fs");
 const node_path_1 = require("node:path");
 const files_1 = require("../files");
+const routePath_1 = require("../routePath");
 const expressRoutes_1 = require("./expressRoutes");
 const jsGuards_1 = require("./jsGuards");
 /** `middleware.ts` (or `proxy.ts` in newer Next.js), at the project root or under src/. */
@@ -110,19 +111,6 @@ function compileMatcher(pattern) {
     catch {
         return null;
     }
-}
-/** URL path for a page or route file, with a concrete sample for dynamic segments. */
-function routeOf(file) {
-    const dir = file.replace(/^(src\/)?app\//, "").split("/").slice(0, -1);
-    const shown = [];
-    const sample = [];
-    for (const seg of dir) {
-        if (/^\(.*\)$/.test(seg) || seg.startsWith("@"))
-            continue; // route groups and parallel slots are not in the URL
-        shown.push(seg);
-        sample.push(/^\[\[\.\.\./.test(seg) ? "" : /^\[\.\.\./.test(seg) ? "x/y" : /^\[.*\]$/.test(seg) ? "x" : seg);
-    }
-    return { route: `/${shown.join("/")}`, sample: `/${sample.filter(Boolean).join("/")}` };
 }
 function matcherOf(root) {
     for (const exp of root.children().filter((c) => c.kind() === "export_statement")) {
@@ -314,7 +302,7 @@ exports.nextMiddleware = {
         const targets = files.filter((f) => MIDDLEWARE_FILE.test(f));
         if (targets.length === 0)
             return result;
-        const routes = (0, files_1.listFiles)(root).filter((f) => PAGE_OR_ROUTE.test(f)).map(routeOf);
+        const routes = (0, files_1.listFiles)(root).filter((f) => PAGE_OR_ROUTE.test(f)).map(routePath_1.routeOf);
         for (const f of targets) {
             try {
                 (0, node_fs_1.statSync)((0, node_path_1.join)(root, f));

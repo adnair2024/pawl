@@ -1,6 +1,7 @@
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import { listFiles, readSource } from "../files";
+import { routeOf } from "../routePath";
 import type { Control, Inventorier, Inventory } from "../types";
 import { reqGuards } from "./expressRoutes";
 import { IDENTITY, denies, guardsInBody, isFn, normalizeCallee, parseJs, unwrapAwait, type Node } from "./jsGuards";
@@ -96,19 +97,6 @@ export function compileMatcher(pattern: string): RegExp | null {
   } catch {
     return null;
   }
-}
-
-/** URL path for a page or route file, with a concrete sample for dynamic segments. */
-function routeOf(file: string): { route: string; sample: string } {
-  const dir = file.replace(/^(src\/)?app\//, "").split("/").slice(0, -1);
-  const shown: string[] = [];
-  const sample: string[] = [];
-  for (const seg of dir) {
-    if (/^\(.*\)$/.test(seg) || seg.startsWith("@")) continue; // route groups and parallel slots are not in the URL
-    shown.push(seg);
-    sample.push(/^\[\[\.\.\./.test(seg) ? "" : /^\[\.\.\./.test(seg) ? "x/y" : /^\[.*\]$/.test(seg) ? "x" : seg);
-  }
-  return { route: `/${shown.join("/")}`, sample: `/${sample.filter(Boolean).join("/")}` };
 }
 
 function matcherOf(root: Node): string[] | "all" | "unknown" {

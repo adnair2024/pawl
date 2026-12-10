@@ -72,7 +72,7 @@ describe("audit log", () => {
     const again = run(d, ["log", "sync"]);
     expect(again.stdout).toContain("logged 1 new commit(s) from git (2 already");
     expect(auditLines(d)).toHaveLength(3);
-  });
+  }, 20_000); // a dozen git and node processes: slow on Windows, slower when the suite runs in parallel
 
   it("sync --since skips older commits and rejects bad usage", () => {
     const d = repo();

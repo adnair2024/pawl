@@ -211,6 +211,104 @@ describe("cli", () => {
     expect(run(d, ["init"]).stdout).toContain("Express, Flask detected but no controls were found");
   });
 
+  describe("new route without an auth check", () => {
+    const addExport = (d: string) => {
+      mkdirSync(join(d, "app/api/export"), { recursive: true });
+      writeFileSync(join(d, "app/api/export/route.ts"), "export async function GET() { return Response.json([]); }\n");
+      return join(d, "app/api/export/route.ts");
+    };
+
+    it("tells Claude after the edit, asks once when the turn ends, and never blocks a commit", () => {
+      const d = project();
+      run(d, ["init"]);
+      const file = addExport(d);
+
+      const post = run(d, ["hook", "post-tool"], hookIn(d, { file_path: file }));
+      expect(post.status).toBe(0);
+      const context = JSON.parse(post.stdout).hookSpecificOutput.additionalContext as string;
+      expect(context).toContain("pawl: new route without an auth check.");
+      expect(context).toContain("New route app/api/export/route.ts#GET does not check who is calling, but all 3 other routes under app/api/ check");
+
+      expect(run(d, ["hook", "pre-commit"], hookIn(d, { command: "git commit -m x" })).status).toBe(0);
+
+      const stop = run(d, ["hook", "stop"], hookIn(d, {}));
+      expect(stop.status).toBe(2);
+      expect(stop.stderr).toContain("pawl will not ask about these routes again");
+      // The route was adopted into the baseline, so the next turn is quiet.
+      expect(run(d, ["hook", "stop"], hookIn(d, {})).status).toBe(0);
+      expect(run(d, ["status"]).stdout).toContain("Routes with no auth check: app/api/export/route.ts#GET");
+    });
+
+    it("stays quiet about a new route that has its own check", () => {
+      const d = project();
+      run(d, ["init"]);
+      const file = addExport(d);
+      writeFileSync(file, 'import { auth } from "@/auth";\nexport async function GET() { const s = await auth(); if (!s) return new Response(null, { status: 401 }); return Response.json([]); }\n');
+      expect(run(d, ["hook", "post-tool"], hookIn(d, { file_path: file })).stdout).toBe("");
+      expect(run(d, ["hook", "stop"], hookIn(d, {})).status).toBe(0);
+    });
+  });
+
+  describe("secrets", () => {
+    // Assembled at runtime so this repository never holds a string a secret scanner would flag.
+    const key = ["sk", "live", "Zq8RwT3vLm9XkP2sYb7NcH4j"].join("_");
+    const gitRepo = () => {
+      const d = project();
+      rmSync(join(d, ".git"), { recursive: true });
+      execFileSync("git", ["init", "-q"], { cwd: d });
+      return d;
+    };
+
+    it("blocks a commit that adds a hardcoded key, without repeating the key, until the user accepts it", () => {
+      const d = project();
+      run(d, ["init"]);
+      mkdirSync(join(d, "lib"));
+      writeFileSync(join(d, "lib/pay.ts"), `export const stripe = new Stripe("${key}");\n`);
+
+      const post = run(d, ["hook", "post-tool"], hookIn(d, { file_path: join(d, "lib/pay.ts") }));
+      expect(JSON.parse(post.stdout).hookSpecificOutput.additionalContext).toContain(`lib/pay.ts has a Stripe live secret key written directly in it (sk_live_…${key.slice(-4)})`);
+
+      const commit = run(d, ["hook", "pre-commit"], hookIn(d, { command: "git commit -m x" }));
+      expect(commit.status).toBe(2);
+      expect(commit.stderr).toContain("replace it at the provider");
+      expect(commit.stderr + commit.stdout).not.toContain(key);
+      expect(readFileSync(join(d, ".pawl/baseline.json"), "utf8")).not.toContain(key);
+
+      const id = /\/pawl:accept (\S+)/.exec(commit.stderr)?.[1] ?? "";
+      expect(id).toMatch(/^lib\/pay\.ts#stripe-live:/);
+      expect(run(d, ["accept", id, "test", "fixture", "key"]).status).toBe(0);
+      expect(run(d, ["hook", "pre-commit"], hookIn(d, { command: "git commit -m x" })).status).toBe(0);
+    });
+
+    it("init reports a secret that is already there without blocking on it, and forgets it once removed", () => {
+      const d = project();
+      mkdirSync(join(d, "lib"));
+      writeFileSync(join(d, "lib/pay.ts"), `export const stripe = new Stripe("${key}");\n`);
+      const out = run(d, ["init"]).stdout;
+      expect(out).toContain("Warning: 1 secret(s) could leak:");
+      expect(out).toContain("Stripe live secret key written into lib/pay.ts");
+      expect(run(d, ["hook", "pre-commit"], hookIn(d, { command: "git commit -m x" })).status).toBe(0);
+
+      writeFileSync(join(d, "lib/pay.ts"), "export const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);\n");
+      expect(run(d, ["hook", "stop"], hookIn(d, {})).status).toBe(0);
+      expect(readFileSync(join(d, ".pawl/baseline.json"), "utf8")).not.toContain("stripe-live");
+    });
+
+    it("blocks committing a .env that git does not ignore, and lets it go once .gitignore covers it", () => {
+      const d = gitRepo();
+      run(d, ["init"]);
+      writeFileSync(join(d, ".env"), "STRIPE_SECRET_KEY=Zq8RwT3vLm9XkP2sYb7NcH4j\n");
+      const commit = run(d, ["hook", "pre-commit"], hookIn(d, { command: "git add -A && git commit -m x" }));
+      expect(commit.status).toBe(2);
+      expect(commit.stderr).toContain(".env holds STRIPE_SECRET_KEY, and git does not ignore that file");
+
+      writeFileSync(join(d, ".gitignore"), ".env\n");
+      const post = run(d, ["hook", "post-tool"], hookIn(d, { file_path: join(d, ".gitignore") }));
+      expect(post.stdout).toBe("");
+      expect(run(d, ["hook", "pre-commit"], hookIn(d, { command: "git commit -m x" })).status).toBe(0);
+    });
+  });
+
   it("catches a migration that turns RLS off or adds an unprotected table, and lets the user accept the new table", () => {
     const d = mkdtempSync(join(tmpdir(), "pawl-"));
     dirs.push(d);

@@ -44,8 +44,10 @@ exports.inventoriers = [
     lazy("js-headers", (p) => (JS_AND_CJS.test(p) || /(^|\/)(vercel\.json|_headers)$/.test(p)) && !(0, files_1.isTestPath)(p), () => load(() => require("./jsHeaders"), () => import("./jsHeaders.js")).then((m) => m.jsHeaders)),
     lazy("py-headers", (p) => PY.test(p) && !(0, files_1.isTestPath)(p), () => load(() => require("./pyHeaders"), () => import("./pyHeaders.js")).then((m) => m.pyHeaders)),
     lazy("next-middleware", (p) => JS.test(p), () => load(() => require("./nextMiddleware"), () => import("./nextMiddleware.js")).then((m) => m.nextMiddleware)),
+    lazy("secrets", (p) => (0, secretFiles_1.handlesSecrets)(p), () => load(() => require("./secrets"), () => import("./secrets.js")).then((m) => m.secrets)),
 ];
 const files_1 = require("../files");
+const secretFiles_1 = require("./secretFiles");
 const isTracked = (relPath) => exports.inventoriers.some((i) => i.handles(relPath));
 exports.isTracked = isTracked;
 /** Inventory the given files (relative paths) with every inventorier that wants them. */

@@ -16,7 +16,8 @@ function compare(baseline, current, scope) {
         const after = now.get(before.id);
         if (!after) {
             // No CORS rule at all means same-origin only, which is stricter, so it is not a loss.
-            if (before.kind !== "cors")
+            // A secret that is gone is a fix, not a loss.
+            if (before.kind !== "cors" && before.kind !== "secret")
                 out.push(removed(before));
             continue;
         }
@@ -51,7 +52,36 @@ function compare(baseline, current, scope) {
             restore: `Add ALTER TABLE ${tableOf(c.id)} ENABLE ROW LEVEL SECURITY; and a policy for who may access it. ${accept(c.id)}`,
         });
     }
+    // A secret written somewhere it can leak. Ones that existed at baseline were reported by init.
+    for (const c of current) {
+        if (c.kind !== "secret" || known.has(c.id) || (scope && !scope.has(c.file)))
+            continue;
+        out.push(secretRegression(c));
+    }
     return out;
+}
+function secretRegression(c) {
+    const base = { controlId: c.id, file: c.file, kind: c.kind };
+    if (c.what === "public-env") {
+        const prefix = /^(NEXT_PUBLIC_|NUXT_PUBLIC_|EXPO_PUBLIC_|REACT_APP_|VITE_|GATSBY_|PUBLIC_)/.exec(c.label)?.[0] ?? "";
+        return {
+            ...base,
+            summary: `${c.label} (in ${c.file}) looks like a secret, but the ${prefix} prefix tells the bundler to build it into the JavaScript every visitor's browser downloads, where anyone can read it.`,
+            restore: `Rename it without the ${prefix} prefix and read it only in server code (API routes, server actions, server components, backend files). If the app was ever deployed with it, also replace the key with a new one at the provider. ${accept(c.id)}`,
+        };
+    }
+    if (c.what === "env-file") {
+        return {
+            ...base,
+            summary: `${c.file} holds ${c.label}, and git does not ignore that file (or it was committed before it was ignored), so committing would publish the secret.`,
+            restore: `Add ${c.file.split("/").pop()} to .gitignore (a line like .env*.local or .env). If git already tracks it, also run git rm --cached ${c.file} and replace the key at the provider. ${accept(c.id)}`,
+        };
+    }
+    return {
+        ...base,
+        summary: `${c.file} has a ${c.label} written directly in it${c.preview ? ` (${c.preview})` : ""}. Anyone who can read the repository, or the app's JavaScript if this file runs in the browser, can use it.`,
+        restore: `Move it into an environment variable in a git-ignored .env file and read it from process.env (os.environ in Python) in server code only. If it was ever committed or pushed, treat it as leaked and replace it at the provider. ${accept(c.id)}`,
+    };
 }
 /** Control ids for tables in a nested Supabase project look like "apps/web/supabase:public.users". */
 const tableOf = (id) => id.split(":").pop() ?? id;
@@ -174,5 +204,7 @@ function weaker(b, a) {
         }
         case "header":
             return null; // presence is checked via removal above
+        case "secret":
+            return null; // the same exposure as at baseline; new ones are found above
     }
 }

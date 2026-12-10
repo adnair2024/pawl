@@ -97,19 +97,44 @@ async function hook(kind) {
             return 2;
         }
     }
+    // New unprotected routes are advice: never part of a commit block.
+    const notices = kind === "pre-commit" ? [] : result.notices;
     if (regressions.length === 0) {
-        if (kind === "stop")
+        if (kind === "stop") {
+            // Adopting the new routes here is what makes the notice below a one-time question.
             (0, baseline_1.writeBaseline)(root, (0, check_1.ratchet)(loaded.baseline, result.current.controls, new Set()));
+            if (notices.length) {
+                process.stderr.write((0, report_1.formatNotices)(notices, true) + "\n");
+                return 2;
+            }
+        }
+        if (kind === "post-tool" && notices.length) {
+            const additionalContext = (0, report_1.formatNotices)(notices, false);
+            process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext } }) + "\n");
+        }
         return 0;
     }
+    const extra = notices.length ? "\n\n" + (0, report_1.formatNotices)(notices, false) : "";
     if (kind === "post-tool") {
-        const additionalContext = (0, report_1.formatRegressions)(regressions, "this edit weakened a security protection.");
+        const additionalContext = (0, report_1.formatRegressions)(regressions, "this edit weakened a security protection.") + extra;
         process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext } }) + "\n");
         return 0;
     }
     const intro = kind === "stop" ? "security protections are weaker than the baseline." : "commit blocked, a security protection was weakened.";
-    process.stderr.write((0, report_1.formatRegressions)(regressions, intro) + "\n");
+    process.stderr.write((0, report_1.formatRegressions)(regressions, intro) + extra + "\n");
     return 2;
+}
+/** One line per exposed secret, for init and status. */
+function secretLines(controls) {
+    return controls.flatMap((c) => {
+        if (c.kind !== "secret")
+            return [];
+        if (c.what === "public-env")
+            return [`${c.label} (in ${c.file}): a secret-looking name with a browser-public prefix`];
+        if (c.what === "env-file")
+            return [`${c.label} in ${c.file}: that file is not ignored by git`];
+        return [`${c.label} written into ${c.file}${c.preview ? ` (${c.preview})` : ""}`];
+    });
 }
 async function status(root) {
     const loaded = (0, baseline_1.readBaseline)(root);
@@ -138,9 +163,14 @@ async function status(root) {
     const unprotected = baseline.controls.filter((c) => c.kind === "route-auth" && c.guards.length === 0);
     if (unprotected.length)
         console.log(`Routes with no auth check: ${unprotected.map((c) => c.id).join(", ")}`);
-    const { regressions, unparsed } = await (0, check_1.check)(root, baseline);
+    const { regressions, notices, unparsed, current } = await (0, check_1.check)(root, baseline);
+    const exposed = secretLines(current.controls);
+    if (exposed.length)
+        console.log(`Secrets that could leak:\n${exposed.map((l) => `  - ${l}`).join("\n")}`);
     console.log(regressions.length ? `\nPending regressions (${regressions.length}):` : "\nNo pending regressions.");
     console.log(regressions.map((r) => `- ${r.controlId}: ${r.summary}`).join("\n"));
+    if (notices.length)
+        console.log(`\nNew routes without an auth check (${notices.length}):\n${notices.map((n) => `- ${n.summary}`).join("\n")}`);
     if (unparsed.length)
         console.log(`\nCould not parse: ${unparsed.map((u) => u.file).join(", ")}`);
     const ledger = (0, ledger_1.readLedger)(root, 5);
@@ -207,6 +237,14 @@ async function main(argv) {
             if (openCors.length) {
                 console.log(`Warning: CORS (which websites may call your API) lets ANY website through in: ${openCors.map((c) => `${c.file} (${c.kind === "cors" ? c.origin : ""})`).join(", ")}. pawl records this as the starting point and will not block it, but if the API uses cookies or logins you probably want an explicit list of origins.`);
             }
+            const exposed = secretLines(b.controls);
+            if (exposed.length) {
+                console.log(`Warning: ${exposed.length} secret(s) could leak:\n${exposed.map((l) => `  - ${l}`).join("\n")}\npawl records these as the starting point and will not block them, but each one should move to a git-ignored .env file and be read only by server code. A key that was ever committed or pushed should be replaced at the provider.`);
+            }
+            const routes = b.controls.filter((c) => c.kind === "route-auth" && c.framework !== "django-settings");
+            const unguarded = routes.filter((c) => c.kind === "route-auth" && c.guards.length === 0);
+            if (unguarded.length)
+                console.log(`Routes with no auth check of their own: ${unguarded.length} of ${routes.length}. That is fine for public pages and webhooks; /pawl:status lists them.`);
             for (const line of middlewareNotes(b.controls))
                 console.log(`Middleware: ${line}`);
             const headerNames = b.controls.flatMap((c) => (c.kind === "header" ? [c.header] : []));

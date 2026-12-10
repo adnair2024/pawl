@@ -8,7 +8,7 @@
     {
       "name": "pawl",
       "source": "./",
-      "description": "Stops AI-assisted edits from silently weakening an app's security controls (auth guards, Supabase RLS, CORS, security headers).",
+      "description": "Stops AI-assisted edits from silently weakening an app's security controls (auth guards, Supabase RLS, CORS, security headers), and catches new unprotected routes and leaked secrets.",
       "version": "0.1.0",
       "category": "security",
       "keywords": [

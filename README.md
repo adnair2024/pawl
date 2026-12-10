@@ -6,6 +6,8 @@
 
 When you build by prompting, the "fix it" loop tends to delete protections without anyone noticing: a route loses its login check during a refactor, a database migration turns row-level security off, CORS becomes `*`. pawl takes a snapshot of the protections your app already has, then warns Claude the moment an edit removes or loosens one, and **blocks the commit** unless you explicitly accept the change with a reason.
 
+It also catches the two mistakes new apps make most: a **new route that forgot the login check** its neighbours have, and a **secret key** pasted into code, given a browser-public name, or left in a `.env` file git does not ignore.
+
 It is deterministic and runs entirely on your machine: no LLM calls, no telemetry, no network calls while it checks your code.
 
 ## Install
@@ -28,7 +30,8 @@ The first session after installing runs a one-time `npm install` inside the plug
 3. Carry on building. From now on:
    - **After every edit** pawl re-checks the touched files and tells Claude if a protection got weaker.
    - **When Claude finishes** a turn, pawl checks the whole project and sends anything weaker back to Claude to fix.
-   - **Before `git commit`** pawl blocks the commit if a protection is weaker than the baseline.
+   - **Before `git commit`** pawl blocks the commit if a protection is weaker than the baseline, or a new secret could leak.
+   - **A new route with no auth check** among routes that all have one gets a warning, never a block. Claude hears about it after the edit and once more when it finishes the turn, so it either adds the check or tells you the route is public on purpose. After that pawl records the route and does not ask again.
 4. If you *want* a change that lowers protection, run **`/pawl:accept <control-id> <reason>`**. The reason is written to `.pawl/ledger.jsonl`, which is committed, so it shows up in code review.
 5. **`/pawl:status`** shows what is tracked, what is currently weaker, and recently accepted changes.
 6. **`/pawl:log [count]`** prints the audit log: every file Claude edited (tool, lines added/removed) and, after `/pawl:log sync`, every git commit (flagged `[claude]` when co-authored by Claude). The log is `.pawl/audit.jsonl`. It is append-only, and Claude cannot write to it. `sync` only adds commits that are not logged yet, so it is safe to repeat; `/pawl:log sync --since "2 weeks ago"` skips older history.
@@ -44,6 +47,8 @@ Only you can accept: Claude is blocked from running `accept`, from re-running `i
 | **Supabase** (`supabase/migrations`) | Row-level security switched off, a policy dropped, a policy loosened to `true`, a new table with RLS off. |
 | **CORS** | An allowed-origins list becoming `*`, or echoing back whichever website asks; a new file that does either. |
 | **Security headers** | CSP, HSTS, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy and the Cross-Origin-* headers disappearing from the whole project. Library defaults count (`helmet()`, Talisman, Django's middleware). |
+| **New routes** (warning) | A new route with no auth check, when its nearest neighbours (same file, then same folder or URL prefix, then the whole project) all have one. Protection by Next.js middleware counts. Quiet if the area already has a public route. |
+| **Secrets** | A provider key written into a file (Stripe, OpenAI, Anthropic, AWS, GitHub, Slack, Supabase secret and `service_role` keys, SendGrid, Groq, Hugging Face, private keys). A secret-looking variable with a browser-public prefix (`NEXT_PUBLIC_`, `VITE_`, `REACT_APP_`, `EXPO_PUBLIC_`, `NUXT_PUBLIC_`, `GATSBY_`, SvelteKit `PUBLIC_`), which ships it to every visitor. A credential in a `.env` file that git does not ignore or already tracks. Files git ignores are left alone. The baseline stores a short hash, never the key. |
 
 Frameworks: **Next.js (App Router), Express, FastAPI, Flask, Django**, plus Supabase.
 Languages: TypeScript, JavaScript, Python, SQL.
@@ -52,11 +57,14 @@ Moving a protection somewhere else, renaming a variable, or reformatting a check
 
 ## What it does not do
 
-pawl is a ratchet, not a scanner. It only guards controls that already exist; it does not find vulnerabilities in new code, and it does not replace a security review.
+pawl is a ratchet, not a scanner. It mostly guards controls that already exist. The new-route and secret checks catch two common mistakes in new code, but pawl does not find vulnerabilities in general, and it does not replace a security review.
 
 - It recognises protections by structure and by what your helper functions do. A custom check with an unusual shape, or a guard defined in a library pawl cannot read, may be missed.
 - Not covered yet: other frameworks (Fastify, Koa, Hono, NestJS, Rails, Go, ...), the Next.js Pages Router, owner/tenant filters in database queries (the general "IDOR" problem), and the *values* of headers (removal is caught; weakening a CSP is not).
 - Routes registered dynamically (in loops, by string) are not seen.
+- The new-route check compares a route to its neighbours; in a project where no route checks auth yet, there is nothing to compare to and it stays quiet.
+- Secrets are recognised by the formats their providers publish. A password or a key with no fixed prefix is only caught when it sits in a `.env` file under a credential-like name. pawl does not search git history: a key that was committed before is still in it, so replace it at the provider.
+- Secrets pawl finds at `/pawl:init` are reported but not blocked, like everything else that is already there.
 - A file pawl cannot parse is reported as "not checked" and **never treated as safe**. If a tracked file has a syntax error at commit time, the commit is blocked.
 - The guard against Claude changing the baseline stops mistakes and well-meaning shortcuts. It is not tamper-proof against a determined workaround; review `.pawl/` changes in your commits like any other code.
 
@@ -83,6 +91,7 @@ Design rules every change must keep:
 - **Fail open on our own errors.** If pawl crashes, cannot parse something, or the baseline is missing, it prints a visible warning and exits 0. A broken security tool must never brick a session. An empty, corrupt or newer-version baseline is shown as an error, never as a pass.
 - **Fail closed on a real regression at commit time** (exit 2, with a message Claude and a non-developer can act on).
 - **Fast.** The post-edit hook must stay well under 300 ms on a typical project; only the stop and commit hooks may do a full scan. Readers load lazily and parse results are cached.
-- **Structural, not regex.** Source is parsed (ast-grep for JS/TS/Python, the real Postgres parser for SQL). Anything unparseable is reported as unparsed, never as safe.
+- **Structural, not regex.** Source is parsed (ast-grep for JS/TS/Python, the real Postgres parser for SQL). Anything unparseable is reported as unparsed, never as safe. The one exception is the secrets reader: a pasted key leaks from a README or a JSON file just the same, so it reads text, and stays precise by matching only published key formats and skipping placeholders.
+- **Never store or repeat a secret.** Baselines, ledgers and messages carry a hash and a masked preview (`sk_live_…9f2c`). Tests assemble fake keys at runtime so this repository never holds one.
 - **Never modify user code.** pawl reports; Claude or the user fixes.
 - **Every regression type has a before/after fixture with the exact message asserted, and a no-false-positive fixture** (a refactor that keeps the protection must pass).
