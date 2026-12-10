@@ -62,6 +62,29 @@ describe("flask route inventory", () => {
     expect(mk('@login_required\n@app.route("/x")\ndef x():\n    pass\n')).toEqual([]);
   });
 
+  it("counts a before_request hook only when it turns away callers who are not signed in", () => {
+    const scope = (body: string) => {
+      const src = `from flask import Flask, redirect, abort\nfrom flask_login import current_user, logout_user\napp = Flask(__name__)\n@app.before_request\ndef hook():\n${body}\n@app.route("/x")\ndef x():\n    pass\n`;
+      const f = factsForFile("app.py", src);
+      if ("error" in f) throw new Error("should parse");
+      return f.scope.map((s) => s.label);
+    };
+    // A forced logout or ban check for signed-in users lets anonymous callers straight through.
+    expect(scope("    if current_user.is_authenticated:\n        if current_user.must_logout:\n            logout_user()\n            return redirect(url_for('auth.login'))\n")).toEqual([]);
+    expect(scope("    if current_user.is_authenticated and current_user.banned:\n        abort(403)\n")).toEqual([]);
+    // These do refuse anonymous callers.
+    expect(scope("    if not current_user.is_authenticated:\n        return redirect(url_for('auth.login'))\n")).toEqual(["before_request:hook"]);
+    expect(scope("    if current_user.is_authenticated:\n        return\n    abort(401)\n")).toEqual(["before_request:hook"]);
+  });
+
+  it("says how to put back a check that is not a named decorator", () => {
+    const route = (guards: string[]) => ({ id: "a.py#GET /x", kind: "route-auth" as const, file: "a.py", lang: "py" as const, framework: "flask", guards });
+    const [inline] = compare([route(["inline:401"])], [route([])]);
+    expect(inline?.restore).toBe('Put back the check at the top of the handler that returned 401 when the caller was not allowed. If this is intended, run: /pawl:accept a.py#GET /x "<reason>"');
+    const [hook] = compare([route(["before_request:require_login"])], [route([])]);
+    expect(hook?.restore).toBe('Restore the before_request hook require_login and its registration on the app or blueprint. If this is intended, run: /pawl:accept a.py#GET /x "<reason>"');
+  });
+
   it("re-reads every Flask file when one changes, so a decorator edit is caught", async () => {
     expect(await expandFiles(fx("flask-guard-removed", "before"), ["auth.py"])).toContain("views/users.py");
   });

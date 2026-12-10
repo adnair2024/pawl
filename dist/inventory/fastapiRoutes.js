@@ -128,7 +128,7 @@ function factsForFile(file, source) {
                 const body = fn.field("body");
                 const name = fn.field("name")?.text();
                 if (body && name)
-                    facts.middleware.push({ receiver: callee.field("object")?.text() ?? "", label: `middleware:${name}`, name, denies: (0, pyShared_1.bodyDenies)(body) });
+                    facts.middleware.push({ receiver: callee.field("object")?.text() ?? "", label: `middleware:${name}`, name, denies: (0, pyShared_1.refusesAnonymous)(body) });
                 continue;
             }
             if (!HTTP.has(verb) && verb !== "api_route" && verb !== "websocket")

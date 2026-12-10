@@ -7,6 +7,7 @@ exports.positional = positional;
 exports.keyword = keyword;
 exports.denies = denies;
 exports.bodyDenies = bodyDenies;
+exports.refusesAnonymous = refusesAnonymous;
 exports.inlineGuards = inlineGuards;
 exports.importsOf = importsOf;
 exports.resolveModule = resolveModule;
@@ -53,15 +54,17 @@ function keyword(call, name) {
 }
 /** Text that means "this branch refuses the request". */
 const DENY_TEXT = /\b(401|403)\b|HTTP_40[13]|UNAUTHORIZED|FORBIDDEN|Unauthorized|Forbidden|PermissionDenied|NotAuthenticated|AuthenticationFailed/;
+/** A raise, return or call that refuses the request with a 401/403 (or a redirect to login). */
+function isDenial(e) {
+    const t = e.text();
+    if (e.kind() === "call")
+        return /\b(unauthorized|handle_unauthorized)\(\)/.test(t) || /^(flask\.)?abort\(\s*(401|403)\b/.test(t) || (/^(redirect|HttpResponseRedirect|RedirectResponse)\(/.test(t) && /login|signin/i.test(t));
+    return DENY_TEXT.test(t) || (/redirect\(/i.test(t) && /login|signin/i.test(t));
+}
+const exitsIn = (n) => n.findAll({ rule: { any: [{ kind: "raise_statement" }, { kind: "return_statement" }, { kind: "call" }] } });
 /** Does this branch raise or return a 401/403-style refusal (or redirect to login)? */
 function denies(branch) {
-    const exits = branch.findAll({ rule: { any: [{ kind: "raise_statement" }, { kind: "return_statement" }, { kind: "call" }] } });
-    return exits.some((e) => {
-        const t = e.text();
-        if (e.kind() === "call")
-            return /\b(unauthorized|handle_unauthorized)\(\)/.test(t) || /^(flask\.)?abort\(\s*(401|403)\b/.test(t) || (/^(redirect|HttpResponseRedirect|RedirectResponse)\(/.test(t) && /login|signin/i.test(t));
-        return DENY_TEXT.test(t) || (/redirect\(/i.test(t) && /login|signin/i.test(t));
-    });
+    return exitsIn(branch).some(isDenial);
 }
 /** Does this function body refuse unauthenticated callers somewhere? Used to learn project guards. */
 function bodyDenies(body) {
@@ -70,6 +73,35 @@ function bodyDenies(body) {
     if (DENY_TEXT.test(body.text()) && body.find({ rule: { kind: "raise_statement" } }) !== null)
         return true;
     return denies(body);
+}
+/** `current_user.is_authenticated`, `request.user`, `g.user`: a condition that holds only for a signed-in caller. */
+const SIGNED_IN = /^(?:[\w.]+\.is_authenticated(?:\(\))?|(?:current_user|g\.user|request\.user|user|session\.get\(\s*["']user\w*["']\s*\)))$/;
+/** Is `n` inside a branch that only runs for signed-in callers (`if current_user.is_authenticated and ...:`)? */
+function signedInOnly(n, stop) {
+    const end = stop.range().end.index;
+    for (let child = n, p = n.parent(); p && p.range().end.index <= end; child = p, p = p.parent()) {
+        if (p.kind() !== "if_statement" && p.kind() !== "elif_clause")
+            continue;
+        const branch = p.field("consequence");
+        if (!branch || child.range().start.index < branch.range().start.index || child.range().end.index > branch.range().end.index)
+            continue;
+        const cond = (p.field("condition")?.text() ?? "").replace(/^\(|\)$/g, "");
+        if (cond.split(/\s+and\s+/).some((part) => SIGNED_IN.test(part.trim())))
+            return true;
+    }
+    return false;
+}
+/**
+ * Does a hook that runs before every request (Flask before_request, FastAPI middleware) turn away
+ * callers who are not signed in? A refusal that only runs inside `if current_user.is_authenticated:`
+ * (a forced logout, a ban check) acts on signed-in users and lets anonymous callers through, so it
+ * does not protect the routes behind it.
+ */
+function refusesAnonymous(body) {
+    const open = (e) => !signedInOnly(e, body);
+    if (DENY_TEXT.test(body.text()) && body.findAll({ rule: { kind: "raise_statement" } }).some(open))
+        return true;
+    return exitsIn(body).some((e) => open(e) && isDenial(e));
 }
 /** `if not user: raise HTTPException(401)` at the top of a handler body. */
 function inlineGuards(body) {

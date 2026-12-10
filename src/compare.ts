@@ -96,8 +96,8 @@ function secretRegression(c: Of<"secret">): Regression {
   }
   return {
     ...base,
-    summary: `${c.file} has a ${c.label} written directly in it${c.preview ? ` (${c.preview})` : ""}. Anyone who can read the repository, or the app's JavaScript if this file runs in the browser, can use it.`,
-    restore: `Move it into an environment variable in a git-ignored .env file and read it from process.env (os.environ in Python) in server code only. If it was ever committed or pushed, treat it as leaked and replace it at the provider. ${accept(c.id)}`,
+    summary: `${c.file} has ${/^[aeiou]/i.test(c.label) ? "an" : "a"} ${c.label} written directly in it${c.preview ? ` (${c.preview})` : ""}. Anyone who can read the repository, or the app's JavaScript if this file runs in the browser, can use it.`,
+    restore: `Move it into an environment variable in a git-ignored .env file and read it from ${/\.py$/.test(c.file) ? "os.environ" : "process.env"} in server code only. If it was ever committed or pushed, treat it as leaked and replace it at the provider. ${accept(c.id)}`,
   };
 }
 
@@ -130,6 +130,14 @@ const accept = (id: string) => `If this is intended, run: /pawl:accept ${id} "<r
 
 /** How to put a lost guard back, in the terms of the framework the route is written in. */
 function restoreGuard(framework: string, guard: string): string {
+  // Labels pawl made up for checks that are not a named function: say what to put back in words.
+  if (guard.startsWith("inline:")) {
+    const code = guard.slice("inline:".length);
+    const refusal = code === "denied" ? "refused the caller" : `returned ${code}`;
+    return `Put back the check at the top of the handler that ${refusal} when the caller was not allowed.`;
+  }
+  if (guard.startsWith("before_request:")) return `Restore the before_request hook ${guard.slice("before_request:".length)} and its registration on the app or blueprint.`;
+  if (guard.startsWith("middleware:")) return `Restore the ${guard.slice("middleware:".length)} middleware.`;
   if (framework === "fastapi") return `Add Depends(${guard.split("(")[0]}) back to the route, its router, or the include_router call.`;
   if (framework === "flask") return `Put @${guard.split("(")[0]} back below the @route decorator (above it does nothing), or restore the before_request hook.`;
   if (framework === "django") return `Restore ${guard} on the view (decorator, mixin placed before the View base, or permission_classes).`;

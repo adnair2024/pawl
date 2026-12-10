@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { listFiles, readSource } from "../files";
 import type { Control, Inventorier, Inventory } from "../types";
 import { FactsCache } from "./factsCache";
-import { DefIndex, bodyDenies, importsOf, inlineGuards, keyword, lastSegment, parsePy, positional, resolveRef, strOf, type PyImport, type PyNode } from "./pyShared";
+import { DefIndex, bodyDenies, importsOf, refusesAnonymous, inlineGuards, keyword, lastSegment, parsePy, positional, resolveRef, strOf, type PyImport, type PyNode } from "./pyShared";
 
 const PY_FILE = /\.py$/;
 const VERBS = new Set(["get", "post", "put", "patch", "delete"]);
@@ -92,7 +92,7 @@ export function factsForFile(file: string, source: string): FlaskFacts | { error
       if (expr?.kind() !== "attribute") continue;
       const verb = expr.field("attribute")?.text();
       const recv = expr.field("object");
-      if ((verb === "before_request" || verb === "before_app_request") && recv?.kind() === "identifier" && bodyDenies(body)) {
+      if ((verb === "before_request" || verb === "before_app_request") && recv?.kind() === "identifier" && refusesAnonymous(body)) {
         facts.scope.push({ receiver: recv.text(), label: `before_request:${name}`, appWide: verb === "before_app_request" });
       }
     }

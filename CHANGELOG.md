@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1
+
+Fixes found by testing on a real Flask app:
+- **A `before_request` hook (or FastAPI middleware) that only acts on signed-in users is no longer counted as a login check.** A hook like "if the user is signed in and flagged, log them out" made every route look protected, so a new route with no check went unnoticed.
+- **Cached parse results are no longer reused across pawl versions.** After an update, files that had not changed kept the old version's analysis.
+- Clearer advice when an inline check (`if not user: return 401`) or a `before_request` hook is removed; "an OpenAI key" instead of "a OpenAI key"; Python files are told to use `os.environ`.
+
 ## 0.2.0
 
 New checks:

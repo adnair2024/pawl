@@ -14,20 +14,35 @@ function hash(text: string): string {
   return ((h1 >>> 0).toString(16) + (h2 >>> 0).toString(16)).padStart(16, "0");
 }
 
+/**
+ * pawl's own version (src/inventory or dist/inventory sit two levels below package.json). Cached
+ * facts depend on how pawl reads code, so an updated plugin must not reuse an older one's.
+ */
+let version: string | undefined;
+function pawlVersion(): string {
+  if (version !== undefined) return version;
+  try {
+    return (version = (JSON.parse(readFileSync(join(__dirname, "..", "..", "package.json"), "utf8")) as { version?: string }).version ?? "0");
+  } catch {
+    return (version = "0");
+  }
+}
+
 interface Entry<T> { mtimeMs: number; size: number; facts: T }
 
 /**
  * Per-file parse results that survive between hook runs, so an edit only re-parses the
  * files that changed. Lives in the OS temp dir (never in the user's repo); any failure
- * just means a slower run. `name` must change whenever the shape of the cached facts does
- * (e.g. "fastapi-2"), otherwise old files on a user's machine would be read as the new shape.
+ * just means a slower run. The file name carries pawl's version, so a release that reads code
+ * differently starts afresh. Within a version, `name` must change whenever the shape of the cached
+ * facts does (e.g. "fastapi-2"), otherwise old files would be read as the new shape.
  */
 export class FactsCache<T> {
   private readonly path: string;
   private readonly data: Record<string, Entry<T>>;
 
   constructor(name: string, root: string) {
-    this.path = join(tmpdir(), `pawl-${name}-${hash(root)}.json`);
+    this.path = join(tmpdir(), `pawl-${name}-${hash(root + "\0" + pawlVersion())}.json`);
     try {
       this.data = JSON.parse(readFileSync(this.path, "utf8")) as Record<string, Entry<T>>;
     } catch {

@@ -84,7 +84,7 @@ function factsForFile(file, source) {
                 continue;
             const verb = expr.field("attribute")?.text();
             const recv = expr.field("object");
-            if ((verb === "before_request" || verb === "before_app_request") && recv?.kind() === "identifier" && (0, pyShared_1.bodyDenies)(body)) {
+            if ((verb === "before_request" || verb === "before_app_request") && recv?.kind() === "identifier" && (0, pyShared_1.refusesAnonymous)(body)) {
                 facts.scope.push({ receiver: recv.text(), label: `before_request:${name}`, appWide: verb === "before_app_request" });
             }
         }

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { listFiles, readSource } from "../files";
 import type { Control, Inventorier, Inventory } from "../types";
 import { FactsCache } from "./factsCache";
-import { DefIndex, bodyDenies, importsOf, inlineGuards, keyword, lastSegment, parsePy, positional, resolveRef, strOf, type PyImport, type PyNode } from "./pyShared";
+import { DefIndex, bodyDenies, importsOf, refusesAnonymous, inlineGuards, keyword, lastSegment, parsePy, positional, resolveRef, strOf, type PyImport, type PyNode } from "./pyShared";
 
 const PY_FILE = /\.py$/;
 const HTTP = new Set(["get", "post", "put", "patch", "delete", "head", "options", "trace"]);
@@ -133,7 +133,7 @@ export function factsForFile(file: string, source: string): PyFacts | { error: s
       if (verb === "middleware") {
         const body = fn.field("body");
         const name = fn.field("name")?.text();
-        if (body && name) facts.middleware.push({ receiver: callee.field("object")?.text() ?? "", label: `middleware:${name}`, name, denies: bodyDenies(body) });
+        if (body && name) facts.middleware.push({ receiver: callee.field("object")?.text() ?? "", label: `middleware:${name}`, name, denies: refusesAnonymous(body) });
         continue;
       }
       if (!HTTP.has(verb) && verb !== "api_route" && verb !== "websocket") continue;
