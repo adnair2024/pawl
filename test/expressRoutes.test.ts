@@ -88,6 +88,20 @@ app.get("/logout-page", (req, res) => res.send("bye"));`);
     });
   });
 
+  it("applies route(path).all(guard) to every method chained after it, without counting .all as a route", () => {
+    const facts = factsForFile("admin.ts", `import { Router } from "express";
+export const adminRouter = Router();
+adminRouter.route("/users").all(requireRole("admin")).get((req, res) => res.json([])).delete((req, res) => res.sendStatus(204));
+adminRouter.route("/teapot").all((req, res) => res.sendStatus(418));`);
+    if ("error" in facts) throw new Error("fixture should parse");
+    expect(guardMap(controlsFromFacts([facts]))).toEqual({
+      "admin.ts#GET /users": ["requireRole(admin)"],
+      "admin.ts#DELETE /users": ["requireRole(admin)"],
+      // a catch-all handler is still a route
+      "admin.ts#ALL /teapot": [],
+    });
+  });
+
   it("re-reads every Express file when one changes, so a mount edit is caught", async () => {
     const root = fx("express-guard-removed", "after");
     const expanded = await expandFiles(root, ["server.js"]);

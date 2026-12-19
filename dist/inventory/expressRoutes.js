@@ -190,6 +190,7 @@ function factsForFile(file, source) {
         let receiver = null;
         let path = null;
         let handlers = args;
+        const chained = [];
         if (obj.kind() === "identifier" && receivers.has(obj.text())) {
             // `app.get("env")` with a single argument is Express's settings getter, not a route.
             if (args.length < 2 || !args[0])
@@ -199,7 +200,7 @@ function factsForFile(file, source) {
             handlers = args.slice(1);
         }
         else {
-            // app.route("/x").get(a).post(b)
+            // app.route("/x").all(requireAuth).get(a).post(b)
             let cur = obj;
             while (cur && cur.kind() === "call_expression" && cur.field("function")?.kind() === "member_expression") {
                 const f = cur.field("function");
@@ -213,13 +214,19 @@ function factsForFile(file, source) {
                 }
                 if (!ROUTE_METHODS.has(m))
                     break;
+                // `.all(guard)` earlier in the chain runs before every method chained after it.
+                if (m === "all")
+                    chained.unshift(...guardsOfArgs(argsOf(cur)));
                 cur = o;
             }
+            // `.all(requireAuth)` with only guards is middleware for the chain, not a route of its own.
+            if (receiver !== null && method === "all" && args.length > 0 && guardsOfArgs(args).length === args.length)
+                continue;
         }
         if (receiver === null || path === null || handlers.length === 0)
             continue;
         const handler = handlers[handlers.length - 1];
-        const own = guardsOfArgs(handlers.slice(0, -1));
+        const own = [...chained, ...guardsOfArgs(handlers.slice(0, -1))];
         const body = bodyOf(handler, named);
         if (body)
             own.push(...(0, jsGuards_1.guardsInBody)(body), ...reqGuards(body));
@@ -295,7 +302,7 @@ exports.expressRoutes = {
         return [...new Set([...files, ...all])];
     },
     async scan(root, files) {
-        const cache = new factsCache_1.FactsCache("express-1", root);
+        const cache = new factsCache_1.FactsCache("express-2", root);
         const result = { controls: [], unparsed: [] };
         const facts = [];
         for (const f of files.filter((p) => CODE_FILE.test(p))) {
