@@ -12,7 +12,7 @@ const jsGuards_1 = require("./jsGuards");
 const CODE_FILE = /\.(ts|tsx|js|jsx|mjs|cjs)$/;
 const ROUTE_METHODS = new Set(["get", "post", "put", "patch", "delete", "all", "head", "options"]);
 /** Middleware names that exist to refuse unauthenticated or unauthorised requests. */
-const MIDDLEWARE_GUARD = /(auth|session|login|admin|permission|guard|protect|role|token|jwt|passport|acl)/i;
+const MIDDLEWARE_GUARD = /(auth|session|log_?in|logged_?in|sign_?in|signed_?in|admin|permission|guard|protect|role|token|jwt|passport|acl)/i;
 /** Middleware that looks like a guard by name but only loads a session, it does not refuse anyone. */
 const NOT_A_GUARD = /^(session|cookieSession|expressSession|cookieParser|passport\.initialize|passport\.session)$/;
 const COMMON_RECEIVERS = ["app", "router", "api", "routes"];

@@ -15,9 +15,9 @@ export function parseJs(relPath: string, source: string): { root: Node; lang: "t
 }
 
 /** Name shape of a call whose only purpose can be to block a request. */
-export const GUARD_NAME = /(auth|session|login|admin|permission|guard|protect|role|csrf)/i;
+export const GUARD_NAME = /(auth|session|log_?in|logged_?in|sign_?in|signed_?in|admin|permission|guard|protect|role|csrf)/i;
 /** Words that mean "who is calling", used to tell auth checks from data checks. */
-export const IDENTITY = /(user|session|auth|token|account|principal|claims|identity|login|admin|role)/i;
+export const IDENTITY = /(user|session|auth|token|account|principal|claims|identity|log_?in|logged_?in|signed_?in|admin|role)/i;
 export const DENY_CALLS = new Set(["redirect", "permanentRedirect", "notFound", "forbidden", "unauthorized"]);
 
 export type Node = SgNode;

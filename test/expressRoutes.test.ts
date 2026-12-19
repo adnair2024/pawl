@@ -72,6 +72,22 @@ app.use(requireAuth);`);
     expect(compare(g, m).map((r) => r.controlId)).toEqual(["s.js#GET /x"]);
   });
 
+  it("recognises guards named for being logged in or signed in (connect-ensure-login and tutorial names)", () => {
+    const facts = factsForFile("app.js", `const express = require("express");
+const app = express();
+app.get("/account", ensureLoggedIn("/login"), (req, res) => res.render("account"));
+app.get("/profile", requireSignin, (req, res) => res.json(req.user));
+app.get("/settings", isSignedIn, (req, res) => res.json({}));
+app.get("/logout-page", (req, res) => res.send("bye"));`);
+    if ("error" in facts) throw new Error("fixture should parse");
+    expect(guardMap(controlsFromFacts([facts]))).toEqual({
+      "app.js#GET /account": ["ensureLoggedIn(/login)"],
+      "app.js#GET /profile": ["requireSignin"],
+      "app.js#GET /settings": ["isSignedIn"],
+      "app.js#GET /logout-page": [],
+    });
+  });
+
   it("re-reads every Express file when one changes, so a mount edit is caught", async () => {
     const root = fx("express-guard-removed", "after");
     const expanded = await expandFiles(root, ["server.js"]);

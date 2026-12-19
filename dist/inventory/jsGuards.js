@@ -22,9 +22,9 @@ function parseJs(relPath, source) {
     }
 }
 /** Name shape of a call whose only purpose can be to block a request. */
-exports.GUARD_NAME = /(auth|session|login|admin|permission|guard|protect|role|csrf)/i;
+exports.GUARD_NAME = /(auth|session|log_?in|logged_?in|sign_?in|signed_?in|admin|permission|guard|protect|role|csrf)/i;
 /** Words that mean "who is calling", used to tell auth checks from data checks. */
-exports.IDENTITY = /(user|session|auth|token|account|principal|claims|identity|login|admin|role)/i;
+exports.IDENTITY = /(user|session|auth|token|account|principal|claims|identity|log_?in|logged_?in|signed_?in|admin|role)/i;
 exports.DENY_CALLS = new Set(["redirect", "permanentRedirect", "notFound", "forbidden", "unauthorized"]);
 const isFn = (n) => !!n && ["arrow_function", "function_expression", "function", "function_declaration"].includes(String(n.kind()));
 exports.isFn = isFn;
