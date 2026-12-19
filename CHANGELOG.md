@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.2
+
+Fixes found by testing on small Express and Next.js apps:
+- **Guards named for being logged in or signed in are recognised.** `isLoggedIn`, `ensureLoggedIn` (connect-ensure-login), `requireSignin` and `isSignedIn` made protected routes look unprotected, because none of them contain the word "login".
+- **`router.route("/users").all(requireRole("admin")).get(...)` protects the methods chained after `.all()`.** It used to be read as a separate unprotected `ALL` route, and the chained routes lost the admin check.
+- **Clerk's `auth.protect()` only counts on the paths its `createRouteMatcher` list picks.** Every route the middleware reached used to count as protected, so dropping a path from the list (the usual way a Clerk app is opened up) went unnoticed. `if (!isPublicRoute(req))` works too.
+- **A server action that returns `{ error: ... }` to a signed-out caller is checking who is calling.** So is a response that says "Unauthorized" without a 401 status.
+
+If your app uses Clerk with `createRouteMatcher`, run `/pawl:init` again after updating: the old baseline counted routes outside the list as protected, and pawl would report them as no longer covered.
+
 ## 0.2.1
 
 Fixes found by testing on a real Flask app:

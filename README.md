@@ -67,7 +67,7 @@ The same check runs anywhere with `node <pawl>/dist/cli.js check` (add `--base <
 | Area | What pawl notices |
 |---|---|
 | **Route and page auth** | A route or server action that stopped checking who is calling. Learns your own helper functions, not just a fixed list of names. |
-| **Next.js middleware** | The middleware's auth check was removed, deleted, or its `matcher` was narrowed so some routes skip it. |
+| **Next.js middleware** | The middleware's auth check was removed, deleted, or its `matcher` was narrowed so some routes skip it. With Clerk, a path dropped from the `createRouteMatcher` list around `auth.protect()` counts too. |
 | **Supabase** (`supabase/migrations`) | Row-level security switched off, a policy dropped, a policy loosened to `true`, a new table with RLS off. |
 | **CORS** | An allowed-origins list becoming `*`, or echoing back whichever website asks; a new file that does either. |
 | **Security headers** | CSP, HSTS, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy and the Cross-Origin-* headers disappearing from the whole project. Library defaults count (`helmet()`, Talisman, Django's middleware). |

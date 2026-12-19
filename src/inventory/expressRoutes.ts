@@ -8,7 +8,7 @@ import { boundNames, checksAndDenies, denies, guardsInBody, isFn, normalizeCalle
 const CODE_FILE = /\.(ts|tsx|js|jsx|mjs|cjs)$/;
 const ROUTE_METHODS = new Set(["get", "post", "put", "patch", "delete", "all", "head", "options"]);
 /** Middleware names that exist to refuse unauthenticated or unauthorised requests. */
-const MIDDLEWARE_GUARD = /(auth|session|login|admin|permission|guard|protect|role|token|jwt|passport|acl)/i;
+const MIDDLEWARE_GUARD = /(auth|session|log_?in|logged_?in|sign_?in|signed_?in|admin|permission|guard|protect|role|token|jwt|passport|acl)/i;
 /** Middleware that looks like a guard by name but only loads a session, it does not refuse anyone. */
 const NOT_A_GUARD = /^(session|cookieSession|expressSession|cookieParser|passport\.initialize|passport\.session)$/;
 const COMMON_RECEIVERS = ["app", "router", "api", "routes"];
@@ -177,6 +177,7 @@ export function factsForFile(file: string, source: string): FileFacts | { error:
     let receiver: string | null = null;
     let path: string | null = null;
     let handlers: Node[] = args;
+    const chained: string[] = [];
     if (obj.kind() === "identifier" && receivers.has(obj.text())) {
       // `app.get("env")` with a single argument is Express's settings getter, not a route.
       if (args.length < 2 || !args[0]) continue;
@@ -184,7 +185,7 @@ export function factsForFile(file: string, source: string): FileFacts | { error:
       path = isStringLike(args[0]) ? stripQuotes(args[0].text()) : args[0].text();
       handlers = args.slice(1);
     } else {
-      // app.route("/x").get(a).post(b)
+      // app.route("/x").all(requireAuth).get(a).post(b)
       let cur: Node | null = obj;
       while (cur && cur.kind() === "call_expression" && cur.field("function")?.kind() === "member_expression") {
         const f: Node = cur.field("function") as Node;
@@ -197,12 +198,16 @@ export function factsForFile(file: string, source: string): FileFacts | { error:
           break;
         }
         if (!ROUTE_METHODS.has(m)) break;
+        // `.all(guard)` earlier in the chain runs before every method chained after it.
+        if (m === "all") chained.unshift(...guardsOfArgs(argsOf(cur)));
         cur = o;
       }
+      // `.all(requireAuth)` with only guards is middleware for the chain, not a route of its own.
+      if (receiver !== null && method === "all" && args.length > 0 && guardsOfArgs(args).length === args.length) continue;
     }
     if (receiver === null || path === null || handlers.length === 0) continue;
     const handler = handlers[handlers.length - 1];
-    const own = guardsOfArgs(handlers.slice(0, -1));
+    const own = [...chained, ...guardsOfArgs(handlers.slice(0, -1))];
     const body = bodyOf(handler, named);
     if (body) own.push(...guardsInBody(body), ...reqGuards(body));
     facts.routes.push({ pos, receiver, method: method.toUpperCase(), path, own });
@@ -283,7 +288,7 @@ export const expressRoutes: Inventorier = {
     return [...new Set([...files, ...all])];
   },
   async scan(root, files) {
-    const cache = new FactsCache<FileFacts | { error: string }>("express-1", root);
+    const cache = new FactsCache<FileFacts | { error: string }>("express-2", root);
     const result: Inventory = { controls: [], unparsed: [] };
     const facts: FileFacts[] = [];
     for (const f of files.filter((p) => CODE_FILE.test(p))) {

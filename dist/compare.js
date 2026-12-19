@@ -238,13 +238,13 @@ function weaker(b, a) {
             const parts = [
                 ...(lost.length ? [`no longer runs the auth check ${lost.join(", ")} on incoming requests`] : []),
                 ...(uncovered.length
-                    ? [`its matcher no longer covers ${uncovered.slice(0, 5).join(", ")}${uncovered.length > 5 ? ` and ${uncovered.length - 5} more` : ""}, so requests to ${uncovered.length === 1 ? "that route skip" : "those routes skip"} the middleware`]
+                    ? [`its auth check no longer covers ${uncovered.slice(0, 5).join(", ")}${uncovered.length > 5 ? ` and ${uncovered.length - 5} more` : ""}, so requests to ${uncovered.length === 1 ? "that route are" : "those routes are"} not checked`]
                     : []),
             ];
             return {
                 ...base,
                 summary: `${b.file}: ${parts.join(", and ")}.`,
-                restore: `${lost.length ? `Put the ${lost[0]} check back in the middleware. ` : ""}${uncovered.length ? "Widen config.matcher so it covers those routes again. " : ""}${accept(b.id)}`,
+                restore: `${lost.length ? `Put the ${lost[0]} check back in the middleware. ` : ""}${uncovered.length ? "Widen config.matcher (and, with Clerk, the createRouteMatcher list) so it covers those routes again. " : ""}${accept(b.id)}`,
             };
         }
         case "header":

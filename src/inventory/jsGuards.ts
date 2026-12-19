@@ -15,9 +15,13 @@ export function parseJs(relPath: string, source: string): { root: Node; lang: "t
 }
 
 /** Name shape of a call whose only purpose can be to block a request. */
-export const GUARD_NAME = /(auth|session|login|admin|permission|guard|protect|role|csrf)/i;
+export const GUARD_NAME = /(auth|session|log_?in|logged_?in|sign_?in|signed_?in|admin|permission|guard|protect|role|csrf)/i;
 /** Words that mean "who is calling", used to tell auth checks from data checks. */
-export const IDENTITY = /(user|session|auth|token|account|principal|claims|identity|login|admin|role)/i;
+export const IDENTITY = /(user|session|auth|token|account|principal|claims|identity|log_?in|logged_?in|signed_?in|admin|role)/i;
+/** Server actions refuse by returning an error for the form to show: `return { error: "..." }`. */
+const REFUSAL_RETURN = /^return\s*\(?\s*\{\s*(error|errors)\s*:/;
+/** A response or message that says the caller is not allowed, whatever status it carries. */
+const REFUSAL_WORDS = /\b(unauthori[sz]ed|forbidden|not (signed|logged) in|not authenticated|unauthenticated|(login|sign[- ]?in) required)\b/i;
 export const DENY_CALLS = new Set(["redirect", "permanentRedirect", "notFound", "forbidden", "unauthorized"]);
 
 export type Node = SgNode;
@@ -47,7 +51,7 @@ export function boundNames(pattern: Node | null): string[] {
   return [...own, ...pattern.findAll({ rule: { any: kinds.map((kind) => ({ kind })) } }).map((n) => n.text())];
 }
 
-/** Does this branch refuse the request: throw, redirect, or answer 401/403? */
+/** Does this branch refuse the request: throw, redirect, answer 401/403, or return an error saying so? */
 export function denies(branch: Node): boolean {
   const all = [branch, ...branch.findAll({ rule: { any: [{ kind: "throw_statement" }, { kind: "call_expression" }, { kind: "return_statement" }] } })];
   return all.some((n) => {
@@ -59,7 +63,7 @@ export function denies(branch: Node): boolean {
       if (fn === "next" && (n.field("arguments")?.children().filter((c) => c.isNamed()).length ?? 0) > 0) return true; // next(err)
       return DENY_CALLS.has(lastSegment(fn)) || /\bredirect$/.test(fn);
     }
-    return kind === "return_statement" && /\b(401|403)\b/.test(n.text());
+    return kind === "return_statement" && (/\b(401|403)\b/.test(n.text()) || REFUSAL_RETURN.test(n.text()) || REFUSAL_WORDS.test(n.text()));
   });
 }
 

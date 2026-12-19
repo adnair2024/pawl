@@ -58,8 +58,8 @@ describe("next middleware inventory", () => {
     expect(compare(before.controls, after.controls).map((r) => [r.controlId, r.summary, r.restore])).toEqual([
       [
         "middleware.ts#middleware",
-        "middleware.ts: its matcher no longer covers /admin, /admin/users/[id], /api/private, so requests to those routes skip the middleware.",
-        'Widen config.matcher so it covers those routes again. If this is intended, run: /pawl:accept middleware.ts#middleware "<reason>"',
+        "middleware.ts: its auth check no longer covers /admin, /admin/users/[id], /api/private, so requests to those routes are not checked.",
+        'Widen config.matcher (and, with Clerk, the createRouteMatcher list) so it covers those routes again. If this is intended, run: /pawl:accept middleware.ts#middleware "<reason>"',
       ],
     ]);
   });
@@ -98,6 +98,34 @@ describe("next middleware inventory", () => {
     expect(guardsOf("export default clerkMiddleware();")).toEqual([]);
     expect(guardsOf("export default createMiddleware(routing);")).toEqual([]);
     expect(guardsOf("export const handler = 1;")).toEqual(["<no middleware>"]);
+  });
+
+  it("limits Clerk's auth.protect to the createRouteMatcher paths around it, and flags a path dropped from that list", () => {
+    const routes = ["/", "/dashboard", "/dashboard/billing", "/api/admin/users", "/api/posts", "/api/webhooks/stripe"].map((r) => ({ route: r, sample: r }));
+    const run = (src: string) => {
+      const r = factsForMiddleware(fx("mw-narrowed", "before"), "middleware.ts", src, routes);
+      if ("error" in r) throw new Error(r.error);
+      return { control: r.control as unknown as Mw & { id: string; kind: string }, partial: r.partial };
+    };
+    const clerk = (list: string, cond = "isProtectedRoute(req)") => `import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
+const isProtectedRoute = createRouteMatcher(${list});
+export default clerkMiddleware(async (auth, req) => { if (${cond}) await auth.protect(); });`;
+    const before = run(clerk('["/dashboard(.*)", "/api/admin(.*)"]')).control;
+    expect(before.guards).toEqual(["auth.protect"]);
+    expect(before.covered).toEqual(["/api/admin/users", "/dashboard", "/dashboard/billing"]);
+    // `!isPublicRoute(req)` protects everything except the list
+    expect(run(clerk('["/", "/api/webhooks(.*)"]', "!isProtectedRoute(req)")).control.covered).toEqual(["/api/admin/users", "/api/posts", "/dashboard", "/dashboard/billing"]);
+    // unconditional protect covers every route the matcher sends through
+    expect(run(clerk('["/dashboard(.*)"]', "true")).control.covered).toHaveLength(6);
+    // a list built at runtime cannot be read: assume it covers everything, and say so
+    const dynamic = run(clerk("PROTECTED"));
+    expect(dynamic.control.covered).toHaveLength(6);
+    expect(dynamic.partial).toContain("createRouteMatcher");
+    // dropping /api/admin(.*) from the list is a weakening
+    const after = run(clerk('["/dashboard(.*)"]')).control;
+    expect(compare([before as never], [after as never]).map((r) => r.summary)).toEqual([
+      "middleware.ts: its auth check no longer covers /api/admin/users, so requests to that route are not checked.",
+    ]);
   });
 
   it("covers every route when there is no matcher, and says when the matcher cannot be read", () => {
