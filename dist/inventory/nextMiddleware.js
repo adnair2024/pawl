@@ -170,6 +170,41 @@ function helperGuards(root, name, tried = new Set()) {
     }
     return false;
 }
+/** `const isProtectedRoute = createRouteMatcher(["/dashboard(.*)"])`: name to patterns, or "unknown" if not a plain list. */
+function routeMatchers(root) {
+    const out = new Map();
+    for (const d of root.findAll({ rule: { kind: "variable_declarator" } })) {
+        const name = d.field("name");
+        const value = d.field("value");
+        if (name?.kind() !== "identifier" || value?.kind() !== "call_expression" || value.field("function")?.text() !== "createRouteMatcher")
+            continue;
+        const arg = value.field("arguments")?.children().find((c) => c.isNamed());
+        const items = arg?.kind() === "array" ? arg.children().filter((c) => c.isNamed()) : arg ? [arg] : [];
+        const plain = items.length > 0 && items.every((n) => n.kind() === "string" || (n.kind() === "template_string" && !n.text().includes("${")));
+        out.set(name.text(), plain ? items.map((n) => unquote(n.text())) : "unknown");
+    }
+    return out;
+}
+/** The createRouteMatcher test around a protect call: `if (isProtectedRoute(req))` or `if (!isPublicRoute(req))`. */
+function scopeOf(call, matchers) {
+    for (const a of call.ancestors()) {
+        if (a.kind() !== "if_statement")
+            continue;
+        const cond = a.field("condition");
+        const consequence = a.field("consequence");
+        if (!cond || !consequence)
+            return null;
+        const inside = call.range().start.index >= consequence.range().start.index && call.range().end.index <= consequence.range().end.index;
+        if (!inside)
+            return null;
+        const m = /^\(\s*(!?)\s*(\w+)\(\s*\w+\s*\)\s*\)$/.exec(cond.text());
+        const patterns = m ? matchers.get(m[2] ?? "") : undefined;
+        if (!m || patterns === undefined)
+            return null;
+        return { regexes: patterns === "unknown" ? [null] : patterns.map(compileMatcher), negated: m[1] === "!" };
+    }
+    return null;
+}
 /** The function Next.js will call as middleware, however it is exported. */
 function findHandler(root) {
     for (const exp of root.children().filter((c) => c.kind() === "export_statement")) {
@@ -244,27 +279,43 @@ function factsForMiddleware(root, file, source, routes) {
         if (WRAPPER_GUARD.test(found.reExport) || /next-auth/.test(found.reExport))
             add(found.reExport);
     }
+    // Where each protect call runs: everywhere (null), or only on paths a createRouteMatcher list picks.
+    const scopes = [];
+    let otherGuards = guards.length > 0;
     if (found.body) {
         for (const g of (0, jsGuards_1.guardsInBody)(found.body))
             add(g);
         for (const g of (0, expressRoutes_1.reqGuards)(found.body))
             add(g);
+        otherGuards = guards.length > 0;
+        const matchers = routeMatchers(parsed.root);
         for (const call of found.body.findAll({ rule: { kind: "call_expression" } })) {
             const callee = call.field("function")?.text() ?? "";
-            if (PROTECT_CALL.test(callee.replace(/\(\)/g, "")))
+            if (PROTECT_CALL.test(callee.replace(/\(\)/g, ""))) {
                 add((0, jsGuards_1.normalizeCallee)(callee.replace(/\(\)/g, "")));
+                scopes.push(scopeOf(call, matchers));
+            }
             else if (!callee.includes(".") && /^[a-z]\w*$/i.test(callee) && !/^(is|has|should|can|create)[A-Z]/.test(callee)) {
                 // A helper such as updateSession(request): judged by its own body when we can find it, else by name.
                 const known = helperGuards(root, callee);
-                if (known || (HELPER_NAME.test(callee) && !hasDefinition(root, callee)))
+                if (known || (HELPER_NAME.test(callee) && !hasDefinition(root, callee))) {
                     add(callee);
+                    otherGuards = true;
+                }
             }
         }
     }
     const matcher = matcherOf(parsed.root);
     const regexes = matcher === "all" || matcher === "unknown" ? null : matcher.map(compileMatcher);
     const unreadable = matcher === "unknown" || (regexes?.some((r) => r === null) ?? false);
-    const covered = routes.filter(({ sample }) => matcher === "all" || unreadable || (regexes ?? []).some((r) => r?.test(sample))).map((r) => r.route);
+    // Clerk: `if (isProtectedRoute(req)) await auth.protect()` only checks the paths in that list.
+    const narrowed = !otherGuards && scopes.length > 0 && scopes.every((sc) => sc !== null);
+    const scopeUnreadable = narrowed && scopes.some((sc) => sc?.regexes.some((r) => r === null));
+    const inScope = (sample) => !narrowed || scopeUnreadable || scopes.some((sc) => sc !== null && sc.regexes.some((r) => r?.test(sample)) !== sc.negated);
+    const covered = routes
+        .filter(({ sample }) => matcher === "all" || unreadable || (regexes ?? []).some((r) => r?.test(sample)))
+        .filter(({ sample }) => inScope(sample))
+        .map((r) => r.route);
     const control = {
         kind: "middleware",
         id: `${file}#middleware`,
@@ -275,7 +326,12 @@ function factsForMiddleware(root, file, source, routes) {
         covered: [...new Set(covered)].sort(),
         routes: [...new Set(routes.map((r) => r.route))].sort(),
     };
-    return { control, partial: unreadable ? "the matcher is not a plain list of patterns, so which routes it covers could not be checked" : undefined };
+    const partial = unreadable
+        ? "the matcher is not a plain list of patterns, so which routes it covers could not be checked"
+        : scopeUnreadable
+            ? "the createRouteMatcher list is not a plain list of patterns, so which routes it protects could not be checked"
+            : undefined;
+    return { control, partial };
 }
 const hasDefinition = (root, name) => (0, files_1.listFiles)(root).some((f) => {
     if (!CODE_FILE.test(f) || MIDDLEWARE_FILE.test(f))
