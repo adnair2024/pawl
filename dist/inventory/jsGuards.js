@@ -25,6 +25,10 @@ function parseJs(relPath, source) {
 exports.GUARD_NAME = /(auth|session|log_?in|logged_?in|sign_?in|signed_?in|admin|permission|guard|protect|role|csrf)/i;
 /** Words that mean "who is calling", used to tell auth checks from data checks. */
 exports.IDENTITY = /(user|session|auth|token|account|principal|claims|identity|log_?in|logged_?in|signed_?in|admin|role)/i;
+/** Server actions refuse by returning an error for the form to show: `return { error: "..." }`. */
+const REFUSAL_RETURN = /^return\s*\(?\s*\{\s*(error|errors)\s*:/;
+/** A response or message that says the caller is not allowed, whatever status it carries. */
+const REFUSAL_WORDS = /\b(unauthori[sz]ed|forbidden|not (signed|logged) in|not authenticated|unauthenticated|(login|sign[- ]?in) required)\b/i;
 exports.DENY_CALLS = new Set(["redirect", "permanentRedirect", "notFound", "forbidden", "unauthorized"]);
 const isFn = (n) => !!n && ["arrow_function", "function_expression", "function", "function_declaration"].includes(String(n.kind()));
 exports.isFn = isFn;
@@ -50,7 +54,7 @@ function boundNames(pattern) {
     const own = kinds.includes(String(pattern.kind())) ? [pattern.text()] : [];
     return [...own, ...pattern.findAll({ rule: { any: kinds.map((kind) => ({ kind })) } }).map((n) => n.text())];
 }
-/** Does this branch refuse the request: throw, redirect, or answer 401/403? */
+/** Does this branch refuse the request: throw, redirect, answer 401/403, or return an error saying so? */
 function denies(branch) {
     const all = [branch, ...branch.findAll({ rule: { any: [{ kind: "throw_statement" }, { kind: "call_expression" }, { kind: "return_statement" }] } })];
     return all.some((n) => {
@@ -65,7 +69,7 @@ function denies(branch) {
                 return true; // next(err)
             return exports.DENY_CALLS.has((0, exports.lastSegment)(fn)) || /\bredirect$/.test(fn);
         }
-        return kind === "return_statement" && /\b(401|403)\b/.test(n.text());
+        return kind === "return_statement" && (/\b(401|403)\b/.test(n.text()) || REFUSAL_RETURN.test(n.text()) || REFUSAL_WORDS.test(n.text()));
     });
 }
 function checksAndDenies(stmt, vars) {

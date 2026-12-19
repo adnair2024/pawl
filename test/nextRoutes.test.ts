@@ -67,4 +67,28 @@ describe("next route inventory", () => {
     expect(guards('  if (rows.length === 0) throw new Error("empty");')).toEqual([]);
     expect(guards('  if (!process.env.API_URL) throw new Error("missing");')).toEqual([]);
   });
+  it("counts a server action that returns an error for signed-out callers as checking who is calling", () => {
+    const src = `"use server";
+import { auth } from "@/auth";
+export async function deleteAccount() {
+  const session = await auth();
+  if (!session) return { error: "Unauthorized" };
+}
+export async function rename(name: string) {
+  const session = await auth();
+  if (!session?.user) return NextResponse.json({ message: "Not signed in" });
+}
+export async function search(q: string) {
+  const results = await db.search(q);
+  if (!results.length) return { error: "Nothing found" };
+  return results;
+}`;
+    const { controls } = inventoryNextFile("app/settings/actions.ts", src);
+    expect(Object.fromEntries(controls.map((c) => [c.id, c.kind === "route-auth" ? c.guards : []]))).toEqual({
+      "app/settings/actions.ts#deleteAccount": ["auth"],
+      "app/settings/actions.ts#rename": ["auth"],
+      // a data check that returns an error is not an auth check
+      "app/settings/actions.ts#search": [],
+    });
+  });
 });
