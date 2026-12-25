@@ -16,6 +16,16 @@ const supabaseServiceRole = (jwt) => {
         return false;
     }
 };
+/** Hosts that only exist on the developer's machine or in docs. A docker service name has no dot. */
+const NOT_REAL_HOST = /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[?::1\]?|[^.]+|.*\.(local|localhost|test|invalid|example)|(.*\.)?example\.(com|org|net))$/i;
+/** Passwords written as a stand-in: `password`, `PASSWORD`, `[YOUR-PASSWORD]`, `<password>`, `${DB_PASSWORD}`. */
+const PLACEHOLDER_PASSWORD = /^(pass(word)?|passwd|pwd|secret|pw|admin|root|postgres|changeme|test|user|[[<{$%].*)$/i;
+/** `postgres://user:pass@db.abc.supabase.co`: a real host with a real-looking password in it. */
+const connectionString = (url) => {
+    const m = /^[a-z+]+:\/\/[^:]+:([^@]+)@([^:/?#]+)/i.exec(url);
+    const [, password = "", host = ""] = m ?? [];
+    return !!m && password.length >= 6 && !PLACEHOLDER_PASSWORD.test(decodeURIComponent(password.replace(/%(?![0-9a-f]{2})/gi, "%25"))) && !NOT_REAL_HOST.test(host);
+};
 const TOKENS = [
     { slug: "stripe-live", label: "Stripe live secret key", provider: "Stripe dashboard (Developers > API keys)", re: /\b[rs]k_live_[0-9A-Za-z]{20,}/g },
     { slug: "openai", label: "OpenAI API key", provider: "OpenAI dashboard (API keys)", re: /\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|\bsk-[A-Za-z0-9]{20}T3BlbkFJ[A-Za-z0-9]{20}/g },
@@ -34,6 +44,13 @@ const TOKENS = [
     { slug: "sendgrid", label: "SendGrid API key", provider: "SendGrid settings (API keys)", re: /\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}/g },
     { slug: "groq", label: "Groq API key", provider: "Groq console (API keys)", re: /\bgsk_[A-Za-z0-9]{40,}/g },
     { slug: "huggingface", label: "Hugging Face token", provider: "Hugging Face settings (Access tokens)", re: /\bhf_[A-Za-z0-9]{30,}/g },
+    {
+        slug: "database-url",
+        label: "database password (in a connection string)",
+        provider: "your database host (reset the database user's password)",
+        re: /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb|rediss?|amqps?)(?:\+[a-z0-9]+)?:\/\/[^\s:@/'"`]+:[^\s@/'"`]+@[^\s/:'"`?#]+/g,
+        accept: connectionString,
+    },
     { slug: "private-key", label: "private key", provider: "the service that issued it", re: /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY(?: BLOCK)?-----/g, tail: 80 },
 ];
 /** Values people put in docs and templates instead of a real key. */
@@ -47,7 +64,7 @@ const looksReal = (token, f) => {
 };
 const fingerprint = (s) => (0, node_crypto_1.createHash)("sha256").update(s).digest("hex").slice(0, 12);
 /** The provider prefix and the last four characters: `sk_live_…9f2c`, `AKIA…MPLE`. */
-const mask = (token) => token.startsWith("-----") ? token : `${/^[A-Za-z]+[_-](?:[a-z]+[_-])?/.exec(token)?.[0] ?? token.slice(0, 4)}…${token.slice(-4)}`;
+const mask = (token) => token.startsWith("-----") ? token : token.includes("://") ? token.replace(/:\/\/([^:]+):[^@]+@/, "://$1:…@") : `${/^[A-Za-z]+[_-](?:[a-z]+[_-])?/.exec(token)?.[0] ?? token.slice(0, 4)}…${token.slice(-4)}`;
 /**
  * Browser-public prefixes: bundlers build any variable named like this into the JavaScript every
  * visitor downloads. `PUBLIC_` is SvelteKit's; the word boundary keeps it from matching inside NEXT_PUBLIC_.
@@ -76,6 +93,9 @@ function findSecrets(file, text) {
     const tokenLines = new Set();
     const lineAt = (i) => text.slice(0, i).split("\n").length;
     for (const f of TOKENS) {
+        // In a .env file a connection string is already reported by its variable name (DATABASE_URL).
+        if (isEnv && f.slug === "database-url")
+            continue;
         f.re.lastIndex = 0;
         for (let m = f.re.exec(text); m; m = f.re.exec(text)) {
             const token = m[0];

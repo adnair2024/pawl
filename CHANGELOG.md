@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.3
+
+Fixes found by testing on small FastAPI and Django apps:
+- **FastAPI `Annotated` aliases are followed.** `CurrentUser = Annotated[User, Depends(get_current_user)]` with `user: CurrentUser` on the route (the full-stack FastAPI template's style) made every route look unprotected, so dropping the parameter went unnoticed.
+- **FastAPI class-based dependencies are judged by what the class does.** `Depends(allow_admin)`, where `allow_admin = RoleChecker(["admin"])`, counts when the class refuses callers or its `__call__` depends on a login check, whatever the variable is called. An instance of `OAuth2PasswordBearer` or `HTTPBearer` counts too.
+- **Django decorators wrapped around a view in `urls.py` count.** `path("dash/", login_required(views.dashboard))` and `staff_member_required(Settings.as_view())` protect the view, as long as every URL that reaches it has the wrapper.
+- **Django's `user_passes_test` counts as a login check.**
+- **A database password in a connection string is a secret.** `postgres://`, `mysql://`, `mongodb+srv://`, `redis://` and `amqp://` URLs with a real host and password, pasted into code, are reported like any other key. Local, placeholder and templated URLs are skipped.
+
+If your app uses FastAPI aliases, class dependencies, or Django `urls.py` wrappers, run `/pawl:init` again after updating so the baseline records the protection pawl can now see. Until then, those routes are treated as having no check, which is the same as before. A connection string that is already in your code shows up as a new secret on the next commit that touches it: move it to `.env`, or run `/pawl:init` to record it as the starting point.
+
 ## 0.2.2
 
 Fixes found by testing on small Express and Next.js apps:

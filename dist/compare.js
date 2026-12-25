@@ -138,7 +138,7 @@ function restoreGuard(framework, guard) {
     if (framework === "flask")
         return `Put @${guard.split("(")[0]} back below the @route decorator (above it does nothing), or restore the before_request hook.`;
     if (framework === "django")
-        return `Restore ${guard} on the view (decorator, mixin placed before the View base, or permission_classes).`;
+        return `Restore ${guard} on the view (decorator, mixin placed before the View base, permission_classes, or the wrapper around it in urls.py).`;
     if (framework === "django-settings")
         return `Put ${guard} back in the setting.`;
     if (framework === "express")

@@ -1,4 +1,4 @@
-from django.contrib.auth.decorators import login_required, permission_required
+from django.contrib.auth.decorators import login_required, permission_required, user_passes_test
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.http import HttpResponse, HttpResponseForbidden
 from django.views import View
@@ -23,6 +23,11 @@ def profile(request):
 @permission_required("shop.change_item")
 def edit(request):
     return HttpResponse("edit")
+
+
+@user_passes_test(lambda u: u.is_staff)
+def stats(request):
+    return HttpResponse("stats")
 
 
 def secret(request):
@@ -73,3 +78,16 @@ class OpenThing(APIView):
 
 class Defaulted(APIView):
     pass
+
+
+def dashboard(request):
+    return HttpResponse("dash")
+
+
+def billing(request):
+    return HttpResponse("billing")
+
+
+class Settings(View):
+    def get(self, request):
+        return HttpResponse("settings")

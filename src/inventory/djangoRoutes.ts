@@ -3,11 +3,13 @@ import { join } from "node:path";
 import { listFiles, readSource } from "../files";
 import type { Control, Inventorier, Inventory } from "../types";
 import { FactsCache } from "./factsCache";
-import { DefIndex, bodyDenies, importsOf, inlineGuards, keyword, lastSegment, parsePy, positional, strOf, type PyImport, type PyNode } from "./pyShared";
+import { DefIndex, bodyDenies, importsOf, inlineGuards, keyword, lastSegment, parsePy, positional, resolveRef, strOf, type PyImport, type PyNode } from "./pyShared";
 
 const PY_FILE = /\.py$/;
 /** Decorator / mixin / middleware names that mean "check who is calling", for ones we cannot read. */
 const GUARD_NAME = /(login|auth|permission|staff|admin|superuser|owner|protect|guard|require|access|verify|role|group)/i;
+/** Django's own decorators whose names do not say "login" or "permission". */
+const KNOWN_DECORATOR_GUARDS = new Set(["user_passes_test"]);
 const KNOWN_MIXIN_GUARDS = new Set(["LoginRequiredMixin", "PermissionRequiredMixin", "UserPassesTestMixin"]);
 const KNOWN_PERMISSIONS = new Set([
   "IsAuthenticated", "IsAdminUser", "IsAuthenticatedOrReadOnly", "DjangoModelPermissions",
@@ -37,6 +39,8 @@ interface DjangoFacts {
   views: ViewFacts[];
   restDefaults: string[] | null;
   middleware: string[] | null;
+  /** Views named in `path(...)` in this file, with the decorators wrapped around them there (`login_required(views.x)`). */
+  routed: { ident: string | null; obj: string | null; attr: string | null; guards: string[] }[];
 }
 
 function decoOf(expr: PyNode | undefined): Deco | null {
@@ -74,12 +78,36 @@ function isPermissive(body: PyNode): boolean {
   return returns.length > 0 && returns.every((r) => r.text().replace(/\s+/g, " ").trim() === "return True") && !fn.find({ rule: { kind: "raise_statement" } });
 }
 
+/**
+ * `path("x/", login_required(views.dashboard))`, `path("x/", staff_member_required(Settings.as_view()))`,
+ * `path("x/", permission_required("p")(views.x))`: the view a URL entry points at, and the decorators
+ * wrapped around it there. Null for `include(...)` and anything that does not name a view.
+ */
+function routedView(view: PyNode | undefined): DjangoFacts["routed"][number] | null {
+  const guards: string[] = [];
+  let node = view;
+  for (let i = 0; node?.kind() === "call" && i < 6; i++) {
+    const fn = node.field("function");
+    if (!fn || (fn.kind() === "attribute" && fn.field("attribute")?.text() === "as_view")) break;
+    if (lastSegment(fn.text()) === "include") return null;
+    const label = decoOf(fn)?.label;
+    if (label) guards.push(label);
+    node = positional(node)[0];
+  }
+  if (node?.kind() === "call") node = node.field("function")?.field("object") ?? undefined;
+  if (node?.kind() === "identifier") return { ident: node.text(), obj: null, attr: null, guards };
+  if (node?.kind() === "attribute" && node.field("object")?.kind() === "identifier") {
+    return { ident: null, obj: node.field("object")?.text() ?? null, attr: node.field("attribute")?.text() ?? null, guards };
+  }
+  return null;
+}
+
 export function factsForFile(file: string, source: string): DjangoFacts | { error: string } {
   const parsed = parsePy(source);
   if ("error" in parsed) return parsed;
   const { root } = parsed;
   const imports = importsOf(root);
-  const facts: DjangoFacts = { file, imports, defs: [], classes: [], views: [], restDefaults: null, middleware: null };
+  const facts: DjangoFacts = { file, imports, defs: [], classes: [], views: [], restDefaults: null, middleware: null, routed: [] };
 
   for (const st of root.children()) {
     // Settings: REST_FRAMEWORK = {...} and MIDDLEWARE = [...]
@@ -93,6 +121,12 @@ export function factsForFile(file: string, source: string): DjangoFacts | { erro
         facts.restDefaults = pair ? namesIn(pair.field("value")) : [];
       }
     }
+  }
+
+  for (const call of root.findAll({ rule: { kind: "call" } })) {
+    if (!/^(path|re_path|url)$/.test(lastSegment(call.field("function")?.text() ?? ""))) continue;
+    const r = routedView(positional(call)[1] ?? keyword(call, "view") ?? undefined);
+    if (r) facts.routed.push(r);
   }
 
   for (const st of root.children()) {
@@ -163,7 +197,7 @@ export function controlsFromFacts(all: DjangoFacts[]): Control[] {
     const base = label.split("(")[0] ?? label;
     const found = index.lookup(base, file);
     if (found.length) return depth < 4 && found.every((d) => d.def.denies || d.def.deps.some((x) => isDecoratorGuard(x, d.file, depth + 1)));
-    return GUARD_NAME.test(base);
+    return KNOWN_DECORATOR_GUARDS.has(base) || GUARD_NAME.test(base);
   };
   const isMixinGuard = (name: string, depth = 0): boolean => {
     if (KNOWN_MIXIN_GUARDS.has(name)) return true;
@@ -188,6 +222,20 @@ export function controlsFromFacts(all: DjangoFacts[]): Control[] {
   const defaultPerms = everywhere(all.flatMap((f) => (f.restDefaults ? [f.restDefaults.filter(isPermissionGuard)] : [])));
   const middlewareGuards = everywhere(all.flatMap((f) => (f.middleware ? [f.middleware.filter(isMiddlewareGuard)] : []))).map((n) => `middleware:${n}`);
 
+  // A view wrapped in urls.py (`login_required(views.x)`) is only protected by the wrapper if every
+  // URL that reaches it has that wrapper: one bare `path("x/", views.x)` leaves it open.
+  const known = new Set(all.map((f) => f.file));
+  const urlEntries = new Map<string, string[][]>();
+  for (const f of all) {
+    for (const r of f.routed) {
+      const t = resolveRef({ file: f.file, imports: f.imports, varNames: f.views.map((v) => v.name) }, r, known);
+      if (!t) continue;
+      const key = `${t.file}#${t.name}`;
+      urlEntries.set(key, [...(urlEntries.get(key) ?? []), r.guards.filter((g) => isDecoratorGuard(g, f.file))]);
+    }
+  }
+  const urlGuards = (key: string): string[] => everywhere(urlEntries.get(key) ?? []);
+
   const controls: Control[] = [];
   const push = (id: string, file: string, framework: string, guards: string[]): void => {
     controls.push({ kind: "route-auth", id, file, lang: "py", framework, guards: guards.filter((g, i) => guards.indexOf(g) === i) });
@@ -203,6 +251,7 @@ export function controlsFromFacts(all: DjangoFacts[]): Control[] {
         ...own,
         ...v.guards.filter((g) => (v.kind === "class" && !g.includes("(") && g.endsWith("Mixin") ? isMixinGuard(g) : isDecoratorGuard(g, f.file))),
         ...v.inline,
+        ...urlGuards(`${f.file}#${v.name}`),
       ];
       push(`${f.file}#${v.name}`, f.file, "django", guards);
     }
@@ -228,7 +277,7 @@ export const djangoRoutes: Inventorier = {
     return [...new Set([...files, ...listFiles(root).filter((f) => PY_FILE.test(f) && mentionsDjango(root, f))])];
   },
   async scan(root, files) {
-    const cache = new FactsCache<DjangoFacts | { error: string }>("django-1", root);
+    const cache = new FactsCache<DjangoFacts | { error: string }>("django-2", root);
     const result: Inventory = { controls: [], unparsed: [] };
     const facts: DjangoFacts[] = [];
     for (const f of files.filter((p) => PY_FILE.test(p))) {

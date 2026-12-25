@@ -44,6 +44,28 @@ describe("findSecrets", () => {
     expect(ids("keys/service-account.json", pem)[0]?.label).toBe("private key");
   });
 
+  it("flags a database password in a connection string, but not local, placeholder or templated ones", () => {
+    const pw = "Tq7" + "vR2mX9kLp";
+    const url = (user: string, pass: string, host: string, scheme = "postgresql") => `${scheme}://${user}:${pass}@${host}`;
+    const [pg] = ids("lib/db.ts", `new Pool({ connectionString: "${url("postgres.abcd", pw, "aws-0-us-east-1.pooler.supabase.com")}:6543/postgres" })`);
+    expect(pg?.label).toBe("database password (in a connection string)");
+    expect(pg?.preview).toBe("postgresql://postgres.abcd:…@aws-0-us-east-1.pooler.supabase.com");
+    expect(JSON.stringify(pg)).not.toContain(pw);
+    for (const [scheme, host] of [["mysql+pymysql", "db.prod.internal.com"], ["mongodb+srv", "cluster0.ab12c.mongodb.net"], ["rediss", "us1-cat-1234.upstash.io"]]) {
+      expect(ids("app/db.py", `engine = create_engine("${url("app", pw, host ?? "", scheme)}/app")`), scheme).toHaveLength(1);
+    }
+    for (const text of [
+      url("postgres", "postgres", "localhost:5432/dev"),
+      url("app", pw, "db:5432/app"), // docker compose service name
+      url("user", "password", "db.abcd.supabase.co"),
+      url("postgres", "[YOUR-PASSWORD]", "db.abcd.supabase.co"),
+      url("app", pw, "db.example.com"),
+      "`postgres://${user}:${pass}@${host}/db`",
+    ]) expect(ids("lib/db.ts", `const u = "${text}";`), text).toEqual([]);
+    // a .env file reports it by name, as before
+    expect(ids(".env", `DATABASE_URL=${url("app", pw, "db.abcd.supabase.co")}`).map((c) => c.id)).toEqual([".env#env:DATABASE_URL"]);
+  });
+
   it("skips placeholders, test keys and look-alikes", () => {
     for (const text of [
       `const k = "${["sk", "live", "x".repeat(24)].join("_")}";`,
