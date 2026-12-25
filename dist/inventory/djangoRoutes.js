@@ -62,13 +62,41 @@ function isPermissive(body) {
     const returns = fn.findAll({ rule: { kind: "return_statement" } });
     return returns.length > 0 && returns.every((r) => r.text().replace(/\s+/g, " ").trim() === "return True") && !fn.find({ rule: { kind: "raise_statement" } });
 }
+/**
+ * `path("x/", login_required(views.dashboard))`, `path("x/", staff_member_required(Settings.as_view()))`,
+ * `path("x/", permission_required("p")(views.x))`: the view a URL entry points at, and the decorators
+ * wrapped around it there. Null for `include(...)` and anything that does not name a view.
+ */
+function routedView(view) {
+    const guards = [];
+    let node = view;
+    for (let i = 0; node?.kind() === "call" && i < 6; i++) {
+        const fn = node.field("function");
+        if (!fn || (fn.kind() === "attribute" && fn.field("attribute")?.text() === "as_view"))
+            break;
+        if ((0, pyShared_1.lastSegment)(fn.text()) === "include")
+            return null;
+        const label = decoOf(fn)?.label;
+        if (label)
+            guards.push(label);
+        node = (0, pyShared_1.positional)(node)[0];
+    }
+    if (node?.kind() === "call")
+        node = node.field("function")?.field("object") ?? undefined;
+    if (node?.kind() === "identifier")
+        return { ident: node.text(), obj: null, attr: null, guards };
+    if (node?.kind() === "attribute" && node.field("object")?.kind() === "identifier") {
+        return { ident: null, obj: node.field("object")?.text() ?? null, attr: node.field("attribute")?.text() ?? null, guards };
+    }
+    return null;
+}
 function factsForFile(file, source) {
     const parsed = (0, pyShared_1.parsePy)(source);
     if ("error" in parsed)
         return parsed;
     const { root } = parsed;
     const imports = (0, pyShared_1.importsOf)(root);
-    const facts = { file, imports, defs: [], classes: [], views: [], restDefaults: null, middleware: null };
+    const facts = { file, imports, defs: [], classes: [], views: [], restDefaults: null, middleware: null, routed: [] };
     for (const st of root.children()) {
         // Settings: REST_FRAMEWORK = {...} and MIDDLEWARE = [...]
         const assign = st.kind() === "expression_statement" ? st.children().find((c) => c.kind() === "assignment") : undefined;
@@ -82,6 +110,13 @@ function factsForFile(file, source) {
                 facts.restDefaults = pair ? namesIn(pair.field("value")) : [];
             }
         }
+    }
+    for (const call of root.findAll({ rule: { kind: "call" } })) {
+        if (!/^(path|re_path|url)$/.test((0, pyShared_1.lastSegment)(call.field("function")?.text() ?? "")))
+            continue;
+        const r = routedView((0, pyShared_1.positional)(call)[1] ?? (0, pyShared_1.keyword)(call, "view") ?? undefined);
+        if (r)
+            facts.routed.push(r);
     }
     for (const st of root.children()) {
         const def = st.kind() === "decorated_definition" ? st.children().find((c) => c.kind() === "function_definition" || c.kind() === "class_definition") : st;
@@ -182,6 +217,20 @@ function controlsFromFacts(all) {
     const everywhere = (lists) => (lists[0] ?? []).filter((x) => lists.every((l) => l.includes(x)));
     const defaultPerms = everywhere(all.flatMap((f) => (f.restDefaults ? [f.restDefaults.filter(isPermissionGuard)] : [])));
     const middlewareGuards = everywhere(all.flatMap((f) => (f.middleware ? [f.middleware.filter(isMiddlewareGuard)] : []))).map((n) => `middleware:${n}`);
+    // A view wrapped in urls.py (`login_required(views.x)`) is only protected by the wrapper if every
+    // URL that reaches it has that wrapper: one bare `path("x/", views.x)` leaves it open.
+    const known = new Set(all.map((f) => f.file));
+    const urlEntries = new Map();
+    for (const f of all) {
+        for (const r of f.routed) {
+            const t = (0, pyShared_1.resolveRef)({ file: f.file, imports: f.imports, varNames: f.views.map((v) => v.name) }, r, known);
+            if (!t)
+                continue;
+            const key = `${t.file}#${t.name}`;
+            urlEntries.set(key, [...(urlEntries.get(key) ?? []), r.guards.filter((g) => isDecoratorGuard(g, f.file))]);
+        }
+    }
+    const urlGuards = (key) => everywhere(urlEntries.get(key) ?? []);
     const controls = [];
     const push = (id, file, framework, guards) => {
         controls.push({ kind: "route-auth", id, file, lang: "py", framework, guards: guards.filter((g, i) => guards.indexOf(g) === i) });
@@ -198,6 +247,7 @@ function controlsFromFacts(all) {
                 ...own,
                 ...v.guards.filter((g) => (v.kind === "class" && !g.includes("(") && g.endsWith("Mixin") ? isMixinGuard(g) : isDecoratorGuard(g, f.file))),
                 ...v.inline,
+                ...urlGuards(`${f.file}#${v.name}`),
             ];
             push(`${f.file}#${v.name}`, f.file, "django", guards);
         }
@@ -223,7 +273,7 @@ exports.djangoRoutes = {
         return [...new Set([...files, ...(0, files_1.listFiles)(root).filter((f) => PY_FILE.test(f) && mentionsDjango(root, f))])];
     },
     async scan(root, files) {
-        const cache = new factsCache_1.FactsCache("django-1", root);
+        const cache = new factsCache_1.FactsCache("django-2", root);
         const result = { controls: [], unparsed: [] };
         const facts = [];
         for (const f of files.filter((p) => PY_FILE.test(p))) {

@@ -37,7 +37,24 @@ describe("django view inventory", () => {
       // AlwaysYes.has_permission just returns True
       "shop/views.py#OpenThing": [],
       "shop/views.py#Defaulted": ["IsAuthenticated"],
+      // wrapped where urls.py routes to them
+      "shop/views.py#dashboard": ["login_required"],
+      "shop/views.py#billing": [],
+      "shop/views.py#Settings": ["staff_member_required"],
     });
+  });
+
+  it("flags a login_required wrapper removed from urls.py", async () => {
+    const urls = (dash: string) =>
+      factsForFile("shop/urls.py", `from django.urls import path\nfrom django.contrib.auth.decorators import login_required\nfrom . import views\nurlpatterns = [path("dash/", ${dash})]\n`);
+    const views = factsForFile("shop/views.py", "from django.http import HttpResponse\ndef dashboard(request):\n    return HttpResponse('d')\n");
+    const before = [views, urls("login_required(views.dashboard)")];
+    const after = [views, urls("views.dashboard")];
+    if (before.some((f) => "error" in f) || after.some((f) => "error" in f)) throw new Error("should parse");
+    const { controlsFromFacts } = await import("../src/inventory/djangoRoutes");
+    const regressions = compare(controlsFromFacts(before as never), controlsFromFacts(after as never));
+    expect(regressions.map((r) => r.summary)).toEqual(["shop/views.py#dashboard no longer runs the auth check login_required before its handler."]);
+    expect(regressions[0]?.restore).toContain("the wrapper around it in urls.py");
   });
 
   it("flags a loosened default, a dropped decorator and a dropped mixin, with exact messages", async () => {

@@ -140,7 +140,7 @@ function restoreGuard(framework: string, guard: string): string {
   if (guard.startsWith("middleware:")) return `Restore the ${guard.slice("middleware:".length)} middleware.`;
   if (framework === "fastapi") return `Add Depends(${guard.split("(")[0]}) back to the route, its router, or the include_router call.`;
   if (framework === "flask") return `Put @${guard.split("(")[0]} back below the @route decorator (above it does nothing), or restore the before_request hook.`;
-  if (framework === "django") return `Restore ${guard} on the view (decorator, mixin placed before the View base, or permission_classes).`;
+  if (framework === "django") return `Restore ${guard} on the view (decorator, mixin placed before the View base, permission_classes, or the wrapper around it in urls.py).`;
   if (framework === "django-settings") return `Put ${guard} back in the setting.`;
   if (framework === "express") return `Put the ${guard} middleware back on the route, its router, or where the router is mounted.`;
   return `Call ${guard} at the top of the handler again.`;

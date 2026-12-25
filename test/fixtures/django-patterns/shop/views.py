@@ -78,3 +78,16 @@ class OpenThing(APIView):
 
 class Defaulted(APIView):
     pass
+
+
+def dashboard(request):
+    return HttpResponse("dash")
+
+
+def billing(request):
+    return HttpResponse("billing")
+
+
+class Settings(View):
+    def get(self, request):
+        return HttpResponse("settings")
