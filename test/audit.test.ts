@@ -2,13 +2,12 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { parseGitLog } from "../src/audit";
 
 const ROOT = join(__dirname, "..");
 const CLI = join(ROOT, "dist", "cli.js");
 const dirs: string[] = [];
-beforeAll(() => { execFileSync(process.execPath, [join(ROOT, "node_modules/typescript/bin/tsc")], { cwd: ROOT }); }, 60_000);
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
 const run = (cwd: string, args: string[], stdin = "") =>
