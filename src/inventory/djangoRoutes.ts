@@ -8,6 +8,8 @@ import { DefIndex, bodyDenies, importsOf, inlineGuards, keyword, lastSegment, pa
 const PY_FILE = /\.py$/;
 /** Decorator / mixin / middleware names that mean "check who is calling", for ones we cannot read. */
 const GUARD_NAME = /(login|auth|permission|staff|admin|superuser|owner|protect|guard|require|access|verify|role|group)/i;
+/** Django's own decorators whose names do not say "login" or "permission". */
+const KNOWN_DECORATOR_GUARDS = new Set(["user_passes_test"]);
 const KNOWN_MIXIN_GUARDS = new Set(["LoginRequiredMixin", "PermissionRequiredMixin", "UserPassesTestMixin"]);
 const KNOWN_PERMISSIONS = new Set([
   "IsAuthenticated", "IsAdminUser", "IsAuthenticatedOrReadOnly", "DjangoModelPermissions",
@@ -163,7 +165,7 @@ export function controlsFromFacts(all: DjangoFacts[]): Control[] {
     const base = label.split("(")[0] ?? label;
     const found = index.lookup(base, file);
     if (found.length) return depth < 4 && found.every((d) => d.def.denies || d.def.deps.some((x) => isDecoratorGuard(x, d.file, depth + 1)));
-    return GUARD_NAME.test(base);
+    return KNOWN_DECORATOR_GUARDS.has(base) || GUARD_NAME.test(base);
   };
   const isMixinGuard = (name: string, depth = 0): boolean => {
     if (KNOWN_MIXIN_GUARDS.has(name)) return true;

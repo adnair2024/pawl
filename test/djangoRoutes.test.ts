@@ -21,6 +21,8 @@ describe("django view inventory", () => {
       "shop/views.py#home": [],
       "shop/views.py#profile": ["login_required"],
       "shop/views.py#edit": ["permission_required(shop.change_item)"],
+      // Django's own decorator; its name has no "login" or "permission" in it
+      "shop/views.py#stats": ["user_passes_test"],
       "shop/views.py#secret": ["inline:denied"],
       "shop/views.py#Dash": ["LoginRequiredMixin"],
       // LoginRequiredMixin listed after View never runs, so it protects nothing
