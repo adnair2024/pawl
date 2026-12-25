@@ -60,7 +60,7 @@ function factsForFile(file, source) {
     if ("error" in parsed)
         return parsed;
     const { root } = parsed;
-    const facts = { file, imports: (0, pyShared_1.importsOf)(root), defs: [], classes: [], weak: [], middleware: [], vars: [], aliases: [], includes: [], routes: [] };
+    const facts = { file, imports: (0, pyShared_1.importsOf)(root), defs: [], classes: [], instances: [], weak: [], middleware: [], vars: [], aliases: [], includes: [], routes: [] };
     for (const fn of root.findAll({ rule: { kind: "function_definition" } })) {
         const name = fn.field("name")?.text();
         const body = fn.field("body");
@@ -81,8 +81,9 @@ function factsForFile(file, source) {
     for (const c of root.findAll({ rule: { kind: "class_definition" } })) {
         const name = c.field("name")?.text();
         const body = c.field("body");
+        const call = body?.children().find((d) => d.kind() === "function_definition" && d.field("name")?.text() === "__call__");
         if (name && body)
-            facts.classes.push({ name, denies: (0, pyShared_1.bodyDenies)(body) });
+            facts.classes.push({ name, denies: (0, pyShared_1.bodyDenies)(body), deps: dependsIn(call?.field("parameters")), refs: typeRefs(call?.field("parameters")) });
     }
     for (const a of root.findAll({ rule: { kind: "assignment" } })) {
         const left = a.field("left");
@@ -91,6 +92,9 @@ function factsForFile(file, source) {
             continue;
         if ((0, pyShared_1.keyword)(right, "auto_error")?.text() === "False")
             facts.weak.push(left.text());
+        const callee = right.field("function");
+        if (callee?.kind() === "identifier" || callee?.kind() === "attribute")
+            facts.instances.push({ name: left.text(), cls: (0, pyShared_1.lastSegment)(callee.text()) });
         if (!/^(FastAPI|APIRouter)$/.test((0, pyShared_1.lastSegment)(right.field("function")?.text() ?? "")))
             continue;
         facts.vars.push({ name: left.text(), deps: dependsIn((0, pyShared_1.keyword)(right, "dependencies")) });
@@ -179,6 +183,7 @@ function controlsFromFacts(parsed) {
     const all = parsed.map((f) => ({
         ...f,
         defs: f.defs.map((d) => ({ ...d, deps: [...d.deps, ...viaAliases(d.refs, f.file)] })),
+        classes: f.classes.map((c) => ({ ...c, deps: [...c.deps, ...viaAliases(c.refs, f.file)] })),
         routes: f.routes.map((r) => ({ ...r, deps: [...r.deps, ...viaAliases(r.refs, f.file)] })),
     }));
     const known = new Set(all.map((f) => f.file));
@@ -190,6 +195,8 @@ function controlsFromFacts(parsed) {
     for (const f of all)
         for (const m of f.middleware)
             middlewareGuard.set(m.label, m.denies ?? classDenies.get(m.name) ?? GUARD_NAME.test(m.name));
+    const classes = new Map(all.flatMap((f) => f.classes.map((c) => [c.name, { ...c, file: f.file }])));
+    const instances = all.flatMap((f) => f.instances.map((i) => ({ ...i, file: f.file })));
     /** A dependency guards if the project's own definition refuses callers (directly or via its own dependencies). */
     const isGuard = (label, file, depth = 0) => {
         if (label.startsWith("middleware:"))
@@ -200,6 +207,18 @@ function controlsFromFacts(parsed) {
         const found = index.lookup(base, file);
         if (found.length)
             return depth < 4 && found.every((d) => d.def.denies || d.def.deps.some((x) => isGuard(x, d.file, depth + 1)));
+        // `Depends(RoleChecker(["admin"]))`, or `allow_admin = RoleChecker(["admin"])` then `Depends(allow_admin)`:
+        // the class's own body (usually its __call__) decides, not its name.
+        const classGuard = (name) => {
+            const c = classes.get(name);
+            return c ? depth < 4 && (c.denies || c.deps.some((x) => isGuard(x, c.file, depth + 1))) : null;
+        };
+        const own = classGuard(base);
+        if (own !== null)
+            return own;
+        const inst = instances.filter((i) => i.name === base && i.file === file)[0] ?? instances.find((i) => i.name === base);
+        if (inst)
+            return classGuard(inst.cls) ?? (GUARD_NAME.test(base) || GUARD_NAME.test(inst.cls));
         return GUARD_NAME.test(base);
     };
     const edges = all.flatMap((f) => f.includes.flatMap((inc) => {
@@ -265,7 +284,7 @@ exports.fastapiRoutes = {
         return [...new Set([...files, ...(0, files_1.listFiles)(root).filter((f) => PY_FILE.test(f) && mentionsFastapi(root, f))])];
     },
     async scan(root, files) {
-        const cache = new factsCache_1.FactsCache("fastapi-3", root);
+        const cache = new factsCache_1.FactsCache("fastapi-4", root);
         const result = { controls: [], unparsed: [] };
         const facts = [];
         for (const f of files.filter((p) => PY_FILE.test(p))) {

@@ -140,6 +140,61 @@ def items(${signature}):
     expect(compare(before, controlsFromFacts([deps(guarded), plain]))).toEqual([]);
   });
 
+  it("judges class-based dependencies and their instances by the class body, not the name", async () => {
+    const { controlsFromFacts } = await import("../src/inventory/fastapiRoutes");
+    const f = factsForFile(
+      "app/main.py",
+      `from typing import Annotated
+from fastapi import FastAPI, Depends, HTTPException
+from fastapi.security import OAuth2PasswordBearer
+app = FastAPI()
+reusable = OAuth2PasswordBearer(tokenUrl="token")
+def get_current_user(token: str = Depends(reusable)):
+    return token
+CurrentUser = Annotated[dict, Depends(get_current_user)]
+class AllowRoles:
+    def __init__(self, roles):
+        self.roles = roles
+    def __call__(self, user: dict = Depends(get_current_user)):
+        if user["role"] not in self.roles:
+            raise HTTPException(status_code=403)
+class OwnerOnly:
+    def __call__(self, user: CurrentUser):
+        return user
+class Paginate:
+    def __call__(self, page: int = 1):
+        return page
+allow_admin = AllowRoles(["admin"])
+paging = Paginate()
+@app.delete("/a")
+def a(ok: bool = Depends(allow_admin)):
+    return 1
+@app.delete("/b", dependencies=[Depends(AllowRoles(["admin"]))])
+def b():
+    return 1
+@app.get("/c")
+def c(p: int = Depends(paging)):
+    return 1
+@app.get("/d")
+def d(u: dict = Depends(OwnerOnly())):
+    return 1
+@app.get("/e")
+def e(token: str = Depends(reusable)):
+    return 1
+`,
+    );
+    if ("error" in f) throw new Error(f.error);
+    expect(guardMap(controlsFromFacts([f]))).toEqual({
+      "app/main.py#DELETE /a": ["allow_admin"],
+      "app/main.py#DELETE /b": ["AllowRoles"],
+      "app/main.py#GET /c": [],
+      // no check of its own, but its __call__ depends on the signed-in user through an alias
+      "app/main.py#GET /d": ["OwnerOnly"],
+      // an instance of a third-party bearer scheme refuses calls without a token
+      "app/main.py#GET /e": ["reusable"],
+    });
+  });
+
   it("reports a syntax error as unparsed, never as safe", () => {
     expect(factsForFile("x.py", "from fastapi import FastAPI\ndef broken(:\n")).toHaveProperty("error");
   });

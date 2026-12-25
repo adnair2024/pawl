@@ -23,7 +23,10 @@ interface PyFacts {
   imports: PyImport[];
   /** `refs`: parameter type names that may be Annotated aliases (`user: CurrentUser`), resolved later. */
   defs: { name: string; denies: boolean; deps: string[]; refs: string[] }[];
-  classes: { name: string; denies: boolean }[];
+  /** `deps`: the dependencies of the class's own `__call__`, for classes used as dependencies. */
+  classes: { name: string; denies: boolean; deps: string[]; refs: string[] }[];
+  /** `allow_admin = RoleChecker(["admin"])`: a variable holding an instance of a class. */
+  instances: { name: string; cls: string }[];
   /** Variables built with `auto_error=False`: they identify a caller but never refuse one. */
   weak: string[];
   /** Auth middleware attached to an app or router. `denies` is null when only the class name is known. */
@@ -79,7 +82,7 @@ export function factsForFile(file: string, source: string): PyFacts | { error: s
   const parsed = parsePy(source);
   if ("error" in parsed) return parsed;
   const { root } = parsed;
-  const facts: PyFacts = { file, imports: importsOf(root), defs: [], classes: [], weak: [], middleware: [], vars: [], aliases: [], includes: [], routes: [] };
+  const facts: PyFacts = { file, imports: importsOf(root), defs: [], classes: [], instances: [], weak: [], middleware: [], vars: [], aliases: [], includes: [], routes: [] };
 
   for (const fn of root.findAll({ rule: { kind: "function_definition" } })) {
     const name = fn.field("name")?.text();
@@ -100,7 +103,8 @@ export function factsForFile(file: string, source: string): PyFacts | { error: s
   for (const c of root.findAll({ rule: { kind: "class_definition" } })) {
     const name = c.field("name")?.text();
     const body = c.field("body");
-    if (name && body) facts.classes.push({ name, denies: bodyDenies(body) });
+    const call = body?.children().find((d) => d.kind() === "function_definition" && d.field("name")?.text() === "__call__");
+    if (name && body) facts.classes.push({ name, denies: bodyDenies(body), deps: dependsIn(call?.field("parameters")), refs: typeRefs(call?.field("parameters")) });
   }
 
   for (const a of root.findAll({ rule: { kind: "assignment" } })) {
@@ -108,6 +112,8 @@ export function factsForFile(file: string, source: string): PyFacts | { error: s
     const right = a.field("right");
     if (left?.kind() !== "identifier" || right?.kind() !== "call") continue;
     if (keyword(right, "auto_error")?.text() === "False") facts.weak.push(left.text());
+    const callee = right.field("function");
+    if (callee?.kind() === "identifier" || callee?.kind() === "attribute") facts.instances.push({ name: left.text(), cls: lastSegment(callee.text()) });
     if (!/^(FastAPI|APIRouter)$/.test(lastSegment(right.field("function")?.text() ?? ""))) continue;
     facts.vars.push({ name: left.text(), deps: dependsIn(keyword(right, "dependencies")) });
   }
@@ -187,6 +193,7 @@ export function controlsFromFacts(parsed: PyFacts[]): Control[] {
   const all = parsed.map((f) => ({
     ...f,
     defs: f.defs.map((d) => ({ ...d, deps: [...d.deps, ...viaAliases(d.refs, f.file)] })),
+    classes: f.classes.map((c) => ({ ...c, deps: [...c.deps, ...viaAliases(c.refs, f.file)] })),
     routes: f.routes.map((r) => ({ ...r, deps: [...r.deps, ...viaAliases(r.refs, f.file)] })),
   }));
   const known = new Set(all.map((f) => f.file));
@@ -197,6 +204,9 @@ export function controlsFromFacts(parsed: PyFacts[]): Control[] {
   const middlewareGuard = new Map<string, boolean>();
   for (const f of all) for (const m of f.middleware) middlewareGuard.set(m.label, m.denies ?? classDenies.get(m.name) ?? GUARD_NAME.test(m.name));
 
+  const classes = new Map(all.flatMap((f) => f.classes.map((c) => [c.name, { ...c, file: f.file }] as const)));
+  const instances = all.flatMap((f) => f.instances.map((i) => ({ ...i, file: f.file })));
+
   /** A dependency guards if the project's own definition refuses callers (directly or via its own dependencies). */
   const isGuard = (label: string, file: string, depth = 0): boolean => {
     if (label.startsWith("middleware:")) return middlewareGuard.get(label) ?? false;
@@ -204,6 +214,16 @@ export function controlsFromFacts(parsed: PyFacts[]): Control[] {
     if (weak.has(base) || /optional/i.test(base)) return false;
     const found = index.lookup(base, file);
     if (found.length) return depth < 4 && found.every((d) => d.def.denies || d.def.deps.some((x) => isGuard(x, d.file, depth + 1)));
+    // `Depends(RoleChecker(["admin"]))`, or `allow_admin = RoleChecker(["admin"])` then `Depends(allow_admin)`:
+    // the class's own body (usually its __call__) decides, not its name.
+    const classGuard = (name: string): boolean | null => {
+      const c = classes.get(name);
+      return c ? depth < 4 && (c.denies || c.deps.some((x) => isGuard(x, c.file, depth + 1))) : null;
+    };
+    const own = classGuard(base);
+    if (own !== null) return own;
+    const inst = instances.filter((i) => i.name === base && i.file === file)[0] ?? instances.find((i) => i.name === base);
+    if (inst) return classGuard(inst.cls) ?? (GUARD_NAME.test(base) || GUARD_NAME.test(inst.cls));
     return GUARD_NAME.test(base);
   };
 
@@ -272,7 +292,7 @@ export const fastapiRoutes: Inventorier = {
     return [...new Set([...files, ...listFiles(root).filter((f) => PY_FILE.test(f) && mentionsFastapi(root, f))])];
   },
   async scan(root, files) {
-    const cache = new FactsCache<PyFacts | { error: string }>("fastapi-3", root);
+    const cache = new FactsCache<PyFacts | { error: string }>("fastapi-4", root);
     const result: Inventory = { controls: [], unparsed: [] };
     const facts: PyFacts[] = [];
     for (const f of files.filter((p) => PY_FILE.test(p))) {
