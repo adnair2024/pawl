@@ -91,6 +91,55 @@ describe("fastapi route inventory", () => {
     expect((await scanFiles(root, expanded)).controls.length).toBe(2);
   });
 
+  it("follows Annotated aliases like CurrentUser = Annotated[User, Depends(get_current_user)]", async () => {
+    const { controlsFromFacts } = await import("../src/inventory/fastapiRoutes");
+    const facts = (file: string, source: string) => {
+      const f = factsForFile(file, source);
+      if ("error" in f) throw new Error(f.error);
+      return f;
+    };
+    const deps = (guard: string) =>
+      facts(
+        "app/deps.py",
+        `from typing import Annotated, TypeAlias
+from fastapi import Depends, HTTPException
+def get_db():
+    yield 1
+def get_current_user():
+${guard}
+    return {}
+SessionDep = Annotated[object, Depends(get_db)]
+CurrentUser = Annotated[object, Depends(get_current_user)]
+AdminUser: TypeAlias = Annotated[object, Depends(get_current_user)]
+`,
+      );
+    const routes = (signature: string) =>
+      facts(
+        "app/routes.py",
+        `from fastapi import APIRouter
+from app.deps import CurrentUser, SessionDep, AdminUser
+from app import deps
+router = APIRouter()
+@router.get("/items")
+def items(${signature}):
+    return []
+`,
+      );
+    const guarded = "    if True:\n        raise HTTPException(401)";
+    expect(guardMap(controlsFromFacts([deps(guarded), routes("session: SessionDep, user: CurrentUser")]))).toEqual({ "app/routes.py#GET /items": ["get_current_user"] });
+    expect(guardMap(controlsFromFacts([deps(guarded), routes("user: deps.AdminUser")]))).toEqual({ "app/routes.py#GET /items": ["get_current_user"] });
+    // only data dependencies: still unprotected
+    expect(guardMap(controlsFromFacts([deps(guarded), routes("session: SessionDep")]))).toEqual({ "app/routes.py#GET /items": [] });
+
+    const before = controlsFromFacts([deps(guarded), routes("session: SessionDep, user: CurrentUser")]);
+    // dropping the parameter, or gutting the dependency behind the alias, is a regression
+    expect(compare(before, controlsFromFacts([deps(guarded), routes("session: SessionDep")])).map((r) => r.controlId)).toEqual(["app/routes.py#GET /items"]);
+    expect(compare(before, controlsFromFacts([deps("    pass"), routes("session: SessionDep, user: CurrentUser")])).map((r) => r.controlId)).toEqual(["app/routes.py#GET /items"]);
+    // switching between Depends(...) and the alias is not
+    const plain = routes("user = Depends(deps.get_current_user)");
+    expect(compare(before, controlsFromFacts([deps(guarded), plain]))).toEqual([]);
+  });
+
   it("reports a syntax error as unparsed, never as safe", () => {
     expect(factsForFile("x.py", "from fastapi import FastAPI\ndef broken(:\n")).toHaveProperty("error");
   });

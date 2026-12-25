@@ -21,15 +21,18 @@ interface Include {
 interface PyFacts {
   file: string;
   imports: PyImport[];
-  defs: { name: string; denies: boolean; deps: string[] }[];
+  /** `refs`: parameter type names that may be Annotated aliases (`user: CurrentUser`), resolved later. */
+  defs: { name: string; denies: boolean; deps: string[]; refs: string[] }[];
   classes: { name: string; denies: boolean }[];
   /** Variables built with `auto_error=False`: they identify a caller but never refuse one. */
   weak: string[];
   /** Auth middleware attached to an app or router. `denies` is null when only the class name is known. */
   middleware: { receiver: string; label: string; name: string; denies: boolean | null }[];
   vars: { name: string; deps: string[] }[];
+  /** `CurrentUser = Annotated[User, Depends(get_current_user)]`: a type that carries dependencies. */
+  aliases: { name: string; deps: string[] }[];
   includes: Include[];
-  routes: { receiver: string; method: string; path: string; deps: string[]; inline: string[] }[];
+  routes: { receiver: string; method: string; path: string; deps: string[]; refs: string[]; inline: string[] }[];
 }
 
 /** `get_user` -> "get_user"; `require_role("admin")` -> "require_role(admin)"; `auth.get_user` -> "get_user". */
@@ -58,16 +61,40 @@ function dependsIn(node: PyNode | null | undefined): string[] {
   return out;
 }
 
+/** Type names on parameters (`user: CurrentUser`, `user: deps.CurrentUser`) that could be Annotated aliases. */
+function typeRefs(params: PyNode | null | undefined): string[] {
+  const out: string[] = [];
+  for (const p of params?.children() ?? []) {
+    if (p.kind() !== "typed_parameter" && p.kind() !== "typed_default_parameter") continue;
+    const t = p.field("type")?.children().find((c) => c.isNamed());
+    if (t?.kind() === "identifier" || t?.kind() === "attribute") out.push(lastSegment(t.text()));
+  }
+  return out;
+}
+
+const isAnnotated = (n: PyNode | null | undefined): boolean =>
+  (n?.kind() === "subscript" || n?.kind() === "generic_type") && lastSegment(n.children().find((c) => c.isNamed())?.text() ?? "") === "Annotated";
+
 export function factsForFile(file: string, source: string): PyFacts | { error: string } {
   const parsed = parsePy(source);
   if ("error" in parsed) return parsed;
   const { root } = parsed;
-  const facts: PyFacts = { file, imports: importsOf(root), defs: [], classes: [], weak: [], middleware: [], vars: [], includes: [], routes: [] };
+  const facts: PyFacts = { file, imports: importsOf(root), defs: [], classes: [], weak: [], middleware: [], vars: [], aliases: [], includes: [], routes: [] };
 
   for (const fn of root.findAll({ rule: { kind: "function_definition" } })) {
     const name = fn.field("name")?.text();
     const body = fn.field("body");
-    if (name && body) facts.defs.push({ name, denies: bodyDenies(body), deps: dependsIn(fn.field("parameters")) });
+    if (name && body) facts.defs.push({ name, denies: bodyDenies(body), deps: dependsIn(fn.field("parameters")), refs: typeRefs(fn.field("parameters")) });
+  }
+
+  // `CurrentUser = Annotated[...]`, `CurrentUser: TypeAlias = Annotated[...]` and `type CurrentUser = Annotated[...]`.
+  for (const a of root.findAll({ rule: { kind: "assignment" } })) {
+    const left = a.field("left");
+    if (left?.kind() === "identifier" && isAnnotated(a.field("right"))) facts.aliases.push({ name: left.text(), deps: dependsIn(a.field("right")) });
+  }
+  for (const t of root.findAll({ rule: { kind: "type_alias_statement" } })) {
+    const [name, value] = t.children().filter((c) => c.kind() === "type");
+    if (name && isAnnotated(value?.children().find((c) => c.isNamed()))) facts.aliases.push({ name: name.text(), deps: dependsIn(value) });
   }
 
   for (const c of root.findAll({ rule: { kind: "class_definition" } })) {
@@ -105,6 +132,7 @@ export function factsForFile(file: string, source: string): PyFacts | { error: s
         method: verb === "add_api_websocket_route" ? "WS" : (strOf(methods ?? null) ?? "GET").toUpperCase(),
         path,
         deps: [...dependsIn(keyword(call, "dependencies")), ...(def?.deps ?? [])],
+        refs: def?.refs ?? [],
         inline: [],
       });
       continue;
@@ -143,6 +171,7 @@ export function factsForFile(file: string, source: string): PyFacts | { error: s
         method: verb === "api_route" ? "ANY" : verb === "websocket" ? "WS" : verb.toUpperCase(),
         path,
         deps: [...dependsIn(keyword(call, "dependencies")), ...dependsIn(fn.field("parameters"))],
+        refs: typeRefs(fn.field("parameters")),
         inline: inlineGuards(fn.field("body")),
       });
     }
@@ -150,7 +179,16 @@ export function factsForFile(file: string, source: string): PyFacts | { error: s
   return facts;
 }
 
-export function controlsFromFacts(all: PyFacts[]): Control[] {
+export function controlsFromFacts(parsed: PyFacts[]): Control[] {
+  // A parameter typed with an Annotated alias (`user: CurrentUser`) runs the alias's dependencies,
+  // the same as writing `user: User = Depends(get_current_user)`.
+  const aliases = new DefIndex(parsed.map((f) => ({ file: f.file, imports: f.imports, defs: f.aliases.map((a) => ({ name: a.name, denies: false, deps: a.deps })) })));
+  const viaAliases = (refs: string[] | undefined, file: string): string[] => (refs ?? []).flatMap((r) => aliases.lookup(r, file).flatMap((a) => a.def.deps));
+  const all = parsed.map((f) => ({
+    ...f,
+    defs: f.defs.map((d) => ({ ...d, deps: [...d.deps, ...viaAliases(d.refs, f.file)] })),
+    routes: f.routes.map((r) => ({ ...r, deps: [...r.deps, ...viaAliases(r.refs, f.file)] })),
+  }));
   const known = new Set(all.map((f) => f.file));
   const byFile = new Map(all.map((f) => [f.file, f]));
   const index = new DefIndex(all);
@@ -234,7 +272,7 @@ export const fastapiRoutes: Inventorier = {
     return [...new Set([...files, ...listFiles(root).filter((f) => PY_FILE.test(f) && mentionsFastapi(root, f))])];
   },
   async scan(root, files) {
-    const cache = new FactsCache<PyFacts | { error: string }>("fastapi-2", root);
+    const cache = new FactsCache<PyFacts | { error: string }>("fastapi-3", root);
     const result: Inventory = { controls: [], unparsed: [] };
     const facts: PyFacts[] = [];
     for (const f of files.filter((p) => PY_FILE.test(p))) {
