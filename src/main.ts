@@ -291,7 +291,8 @@ function annotate(level: "error" | "warning", r: Regression): string {
 }
 
 /**
- * `pawl check [--base <ref>]`: the commit check, for a git hook or CI. Exits 1 when a protection is
+ * `pawl check [--base <ref>]`: the commit check, for a git hook or CI. Inside a git commit hook
+ * it reads the staged files, otherwise the files on disk. Exits 1 when a protection is
  * weaker than the baseline, a new secret could leak, or the baseline was lowered without a reason
  * (compared to HEAD, or to --base such as a pull request's target branch). Like the hooks, it
  * fails open on pawl's own problems: a missing baseline or a crash is a warning, not a failure.
@@ -320,10 +321,13 @@ async function checkCommand(root: string, args: string[]): Promise<number> {
     console.error(`pawl: the security baseline (.pawl/baseline.json) was lowered for ${lowered.join(", ")} without an accepted reason in .pawl/ledger.jsonl. Restore .pawl/ from ${base}, or accept each change with /pawl:accept <control-id> "<reason>".`);
   }
 
-  const { regressions, notices } = await check(root, loaded.baseline);
+  // git sets GIT_INDEX_FILE for commit hooks, naming exactly what this commit will record.
+  const staged = process.env.GIT_INDEX_FILE ? await checkStaged(root, loaded.baseline) : null;
+  const { regressions, notices } = staged ?? (await check(root, loaded.baseline));
   if (regressions.length) {
     failed = true;
     console.error(formatRegressions(regressions, base === "HEAD" ? "commit blocked, a security protection was weakened." : "a security protection was weakened."));
+    if (staged) console.error("\nThis check read the files staged for commit. After restoring, stage the fix with `git add <file>`, then commit again.");
     if (inCi) for (const r of regressions) console.log(annotate("error", r));
   }
   if (notices.length) {

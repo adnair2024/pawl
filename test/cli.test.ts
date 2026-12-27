@@ -442,6 +442,47 @@ describe("cli", () => {
       expect(git(d, "commit", "-qm", "now allowed").status).toBe(0);
     }, 30_000);
 
+    it("the git hook checks what is staged, not what is on disk", () => {
+      const d = gitRepo();
+      const file = join(d, "app/api/posts/route.ts");
+      const safe = readFileSync(file, "utf8");
+      run(d, ["init"]);
+      git(d, "add", "-A");
+      git(d, "commit", "-qm", "base");
+      run(d, ["git-hook"]);
+
+      stripGuard(d);
+      git(d, "add", "-A");
+      writeFileSync(file, safe);
+      const blocked = git(d, "commit", "-qm", "weakened but hidden");
+      expect(blocked.status).not.toBe(0);
+      expect(blocked.stderr).toContain("files staged for commit");
+
+      git(d, "add", "-A");
+      stripGuard(d); // unfinished work that is not part of this commit
+      writeFileSync(join(d, "notes.txt"), "hi\n");
+      git(d, "add", "notes.txt");
+      expect(git(d, "commit", "-qm", "unrelated").status).toBe(0);
+      expect(git(d, "commit", "-qam", "now it is part of it").status).not.toBe(0);
+    }, 30_000);
+
+    it("reads the index from a subfolder even when git passes GIT_DIR", () => {
+      const top = mkdtempSync(join(tmpdir(), "pawl-"));
+      dirs.push(top);
+      const d = join(top, "web");
+      cpSync(DEMO, d, { recursive: true });
+      git(top, "init", "-q");
+      mkdirSync(join(d, ".pawl"));
+      run(d, ["init"]);
+      stripGuard(d);
+      git(top, "add", "-A");
+      const env = { ...process.env, GIT_DIR: join(top, ".git"), GIT_INDEX_FILE: join(top, ".git/index") };
+      const r = spawnSync(process.execPath, ["--liftoff-only", CLI, "check"], { cwd: d, encoding: "utf8", env });
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("files staged for commit");
+      expect(r.stderr).toContain("app/api/posts/route.ts#POST");
+    });
+
     it("never overwrites someone else's hook or a hook manager's folder", () => {
       const d = gitRepo();
       writeFileSync(join(d, ".git/hooks/pre-commit"), "#!/bin/sh\nnpm run lint\n");

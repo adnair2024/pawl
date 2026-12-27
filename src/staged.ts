@@ -37,6 +37,8 @@ export async function checkStaged(root: string, baseline: Baseline): Promise<Che
   let dir: string | undefined;
   const saved = { GIT_DIR: process.env.GIT_DIR, GIT_WORK_TREE: process.env.GIT_WORK_TREE };
   try {
+    // Some hooks (linked worktrees) get GIT_DIR, which would make git treat `root` as the top folder.
+    if (!saved.GIT_WORK_TREE) delete process.env.GIT_DIR;
     const staged = paths(git(root, ["ls-files", "-z"])).filter((f) => !isIgnoredPath(f));
     const prefix = git(root, ["rev-parse", "--show-prefix"]).trim(); // root may sit below the repo's top folder
     dir = mkdtempSync(join(tmpdir(), "pawl-staged-"));
