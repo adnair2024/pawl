@@ -174,6 +174,67 @@ describe("cli", () => {
     expect(run(d, ["hook", "pre-commit"], hookIn(d, { command: "git commit -m x" })).status).toBe(0);
   });
 
+  describe("what the commit check reads", () => {
+    const FILE = "app/api/posts/route.ts";
+    function repo() {
+      const d = project();
+      const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: d });
+      rmSync(join(d, ".git"), { recursive: true });
+      git("init", "-q");
+      run(d, ["init"]);
+      git("add", "-A");
+      git("commit", "-qm", "base");
+      const safe = readFileSync(join(d, FILE), "utf8");
+      const restore = () => writeFileSync(join(d, FILE), safe);
+      const commit = (command: string) => run(d, ["hook", "pre-commit"], hookIn(d, { command }));
+      return { d, git, restore, commit };
+    }
+
+    it("blocks a weakened file that is staged even when the copy on disk is fine", () => {
+      const { d, git, restore, commit } = repo();
+      stripGuard(d);
+      git("add", FILE);
+      restore();
+      for (const command of ['git commit -m "x"', "git commit -m \"$(cat <<'EOF'\nsay \"hi\"\nEOF\n)\"", "git add README.md && git commit -m x"]) {
+        const r = commit(command);
+        expect(r.status, command).toBe(2);
+        expect(r.stderr).toContain(`${FILE}#POST`);
+        expect(r.stderr).toContain("staged for commit");
+      }
+      // `-a` records the restored copy on disk
+      expect(commit("git commit -am x").status).toBe(0);
+    });
+
+    it("blocks a staged .env secret that is no longer on disk", () => {
+      const { d, git, commit } = repo();
+      writeFileSync(join(d, ".env"), "SESSION_SECRET=q8Zr2mVx7LpT4wNc9KdY\n");
+      git("add", "-f", ".env");
+      rmSync(join(d, ".env"));
+      const r = commit("git commit -m x");
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain("SESSION_SECRET");
+    });
+
+    it("ignores unstaged work for a plain commit, but not when the command also stages it", () => {
+      const { d, commit } = repo();
+      stripGuard(d);
+      expect(commit("git commit -m x").status).toBe(0);
+      expect(commit("git commit -m x && git status").status).toBe(0);
+      for (const command of ["git commit -am x", "git add -A && git commit -m x", `git commit ${FILE} -m x`]) {
+        expect(commit(command).status, command).toBe(2);
+      }
+    });
+
+    it("does not treat a never-tracked, ignored file as deleted", () => {
+      const { d, git, commit } = repo();
+      git("rm", "-q", "--cached", FILE);
+      writeFileSync(join(d, ".gitignore"), `${FILE}\n`);
+      git("add", ".gitignore");
+      git("commit", "-qm", "untrack");
+      expect(commit("git commit -m x").status).toBe(0);
+    });
+  });
+
   describe("prompt hook", () => {
     const prompt = (d: string, text: string) => run(d, ["hook", "prompt"], JSON.stringify({ cwd: d, prompt: text }));
 

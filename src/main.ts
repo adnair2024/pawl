@@ -11,6 +11,7 @@ import { detectFrameworks } from "./frameworks";
 import { readLedger } from "./ledger";
 import type { Control, Regression } from "./types";
 import { formatNotices, formatRegressions } from "./report";
+import { checkStaged, commitSource } from "./staged";
 
 interface HookInput {
   cwd?: string;
@@ -103,7 +104,13 @@ async function hook(kind: string): Promise<number> {
     return 0;
   }
 
-  const result = await check(root, loaded.baseline, kind === "post-tool" && file ? [file] : undefined);
+  const source = kind === "pre-commit" ? commitSource(input.tool_input?.command ?? "") : "worktree";
+  const staged = source === "worktree" ? null : await checkStaged(root, loaded.baseline);
+  // If git cannot show the index, the files on disk are the next best thing.
+  const result = source === "index" && staged ? staged : await check(root, loaded.baseline, kind === "post-tool" && file ? [file] : undefined);
+  const onDisk = new Set(result.regressions.map((r) => r.controlId));
+  const stagedOnly = source === "both" && staged ? staged.regressions.filter((r) => !onDisk.has(r.controlId)) : [];
+  result.regressions.push(...stagedOnly);
   const regressions = kind === "post-tool" ? result.regressions.filter((r) => !r.summary.includes("syntax error")) : result.regressions;
 
   if (kind === "pre-commit") {
@@ -143,7 +150,11 @@ async function hook(kind: string): Promise<number> {
     return 0;
   }
   const intro = kind === "stop" ? "security protections are weaker than the baseline." : "commit blocked, a security protection was weakened.";
-  process.stderr.write(formatRegressions(regressions, intro) + extra + "\n");
+  const note =
+    stagedOnly.length || (source === "index" && staged)
+      ? "\n\nThis check read the files staged for commit. After restoring, stage the fix with `git add <file>` as its own command, then commit."
+      : "";
+  process.stderr.write(formatRegressions(regressions, intro) + extra + note + "\n");
   return 2;
 }
 

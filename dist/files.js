@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.MAX_SOURCE_BYTES = exports.isTestPath = void 0;
+exports.MAX_SOURCE_BYTES = exports.isTestPath = exports.isIgnoredPath = void 0;
 exports.listFiles = listFiles;
 exports.readSource = readSource;
 const node_fs_1 = require("node:fs");
@@ -11,6 +11,9 @@ const IGNORED_DIRS = new Set([
     "coverage", ".turbo", ".vercel", ".output", ".nuxt", ".svelte-kit", ".cache", ".parcel-cache", "out",
     ".tox", ".mypy_cache", ".pytest_cache", ".ruff_cache", "site-packages", ".idea", ".vscode",
 ]);
+/** True for a file inside a folder `listFiles` does not walk. */
+const isIgnoredPath = (p) => p.split("/").slice(0, -1).some((part) => IGNORED_DIRS.has(part));
+exports.isIgnoredPath = isIgnoredPath;
 /** All project files as POSIX-style paths relative to `root`. */
 function listFiles(root) {
     const out = [];

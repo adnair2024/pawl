@@ -8,6 +8,9 @@ const IGNORED_DIRS = new Set([
   ".tox", ".mypy_cache", ".pytest_cache", ".ruff_cache", "site-packages", ".idea", ".vscode",
 ]);
 
+/** True for a file inside a folder `listFiles` does not walk. */
+export const isIgnoredPath = (p: string): boolean => p.split("/").slice(0, -1).some((part) => IGNORED_DIRS.has(part));
+
 /** All project files as POSIX-style paths relative to `root`. */
 export function listFiles(root: string): string[] {
   const out: string[] = [];

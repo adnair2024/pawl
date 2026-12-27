@@ -12,6 +12,7 @@ const inventory_1 = require("./inventory");
 const frameworks_1 = require("./frameworks");
 const ledger_1 = require("./ledger");
 const report_1 = require("./report");
+const staged_1 = require("./staged");
 function readHookInput() {
     try {
         return JSON.parse((0, node_fs_1.readFileSync)(0, "utf8"));
@@ -92,7 +93,13 @@ async function hook(kind) {
         warn("the baseline has no controls, so nothing is being protected. If this project has routes, policies or headers, run /pawl:init again.");
         return 0;
     }
-    const result = await (0, check_1.check)(root, loaded.baseline, kind === "post-tool" && file ? [file] : undefined);
+    const source = kind === "pre-commit" ? (0, staged_1.commitSource)(input.tool_input?.command ?? "") : "worktree";
+    const staged = source === "worktree" ? null : await (0, staged_1.checkStaged)(root, loaded.baseline);
+    // If git cannot show the index, the files on disk are the next best thing.
+    const result = source === "index" && staged ? staged : await (0, check_1.check)(root, loaded.baseline, kind === "post-tool" && file ? [file] : undefined);
+    const onDisk = new Set(result.regressions.map((r) => r.controlId));
+    const stagedOnly = source === "both" && staged ? staged.regressions.filter((r) => !onDisk.has(r.controlId)) : [];
+    result.regressions.push(...stagedOnly);
     const regressions = kind === "post-tool" ? result.regressions.filter((r) => !r.summary.includes("syntax error")) : result.regressions;
     if (kind === "pre-commit") {
         const lowered = (0, guard_1.unexplainedBaselineChanges)(root);
@@ -126,7 +133,10 @@ async function hook(kind) {
         return 0;
     }
     const intro = kind === "stop" ? "security protections are weaker than the baseline." : "commit blocked, a security protection was weakened.";
-    process.stderr.write((0, report_1.formatRegressions)(regressions, intro) + extra + "\n");
+    const note = stagedOnly.length || (source === "index" && staged)
+        ? "\n\nThis check read the files staged for commit. After restoring, stage the fix with `git add <file>` as its own command, then commit."
+        : "";
+    process.stderr.write((0, report_1.formatRegressions)(regressions, intro) + extra + note + "\n");
     return 2;
 }
 /** Firebase rules that let more than the right users in, worst first, for init and status. */

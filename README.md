@@ -31,7 +31,7 @@ The first session after installing runs a one-time `npm install` inside the plug
    - **After every edit** pawl re-checks the touched files and tells Claude if a protection got weaker.
    - **When Claude finishes** a turn, pawl checks the whole project and sends anything weaker back to Claude to fix.
    - **When a session starts** pawl reports anything weaker than the baseline (changed outside Claude Code, or left unresolved last time) so Claude raises it with you first. It also takes in protections that are new or stronger since last time, such as a teammate's guarded routes. It never lowers anything. Turn that refresh off with `/pawl:config refresh-on-start off`; the report stays on.
-   - **Before `git commit`** pawl blocks the commit if a protection is weaker than the baseline, or a new secret could leak.
+   - **Before `git commit`** pawl blocks the commit if a protection is weaker than the baseline, or a new secret could leak. It reads what is about to be committed: the staged files, plus the files on disk when the command also stages them.
    - **A new route with no auth check** among routes that all have one gets a warning, never a block. Claude hears about it after the edit and once more when it finishes the turn, so it either adds the check or tells you the route is public on purpose. After that pawl records the route and does not ask again.
 4. If you *want* a change that lowers protection, run **`/pawl:accept <control-id> <reason>`**. The reason is written to `.pawl/ledger.jsonl`, which is committed, so it shows up in code review.
 5. **`/pawl:status`** shows what is tracked, what is currently weaker, and recently accepted changes.

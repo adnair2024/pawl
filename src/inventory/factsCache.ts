@@ -28,6 +28,13 @@ function pawlVersion(): string {
   }
 }
 
+let caching = true;
+
+/** Turned off while scanning a temporary copy of the project. */
+export function setCaching(on: boolean): void {
+  caching = on;
+}
+
 interface Entry<T> { mtimeMs: number; size: number; facts: T }
 
 /**
@@ -43,11 +50,15 @@ export class FactsCache<T> {
 
   constructor(name: string, root: string) {
     this.path = join(tmpdir(), `pawl-${name}-${hash(root + "\0" + pawlVersion())}.json`);
-    try {
-      this.data = JSON.parse(readFileSync(this.path, "utf8")) as Record<string, Entry<T>>;
-    } catch {
-      this.data = {};
+    let data: Record<string, Entry<T>> = {};
+    if (caching) {
+      try {
+        data = JSON.parse(readFileSync(this.path, "utf8")) as Record<string, Entry<T>>;
+      } catch {
+        /* no cache yet */
+      }
     }
+    this.data = data;
   }
 
   get(file: string, stat: { mtimeMs: number; size: number }, compute: () => T): T {
@@ -67,6 +78,7 @@ export class FactsCache<T> {
   }
 
   save(): void {
+    if (!caching) return;
     try {
       writeFileSync(this.path, JSON.stringify(this.data));
     } catch {

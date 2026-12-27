@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.FactsCache = void 0;
+exports.setCaching = setCaching;
 const node_fs_1 = require("node:fs");
 const node_os_1 = require("node:os");
 const node_path_1 = require("node:path");
@@ -30,6 +31,11 @@ function pawlVersion() {
         return (version = "0");
     }
 }
+let caching = true;
+/** Turned off while scanning a temporary copy of the project. */
+function setCaching(on) {
+    caching = on;
+}
 /**
  * Per-file parse results that survive between hook runs, so an edit only re-parses the
  * files that changed. Lives in the OS temp dir (never in the user's repo); any failure
@@ -42,12 +48,16 @@ class FactsCache {
     data;
     constructor(name, root) {
         this.path = (0, node_path_1.join)((0, node_os_1.tmpdir)(), `pawl-${name}-${hash(root + "\0" + pawlVersion())}.json`);
-        try {
-            this.data = JSON.parse((0, node_fs_1.readFileSync)(this.path, "utf8"));
+        let data = {};
+        if (caching) {
+            try {
+                data = JSON.parse((0, node_fs_1.readFileSync)(this.path, "utf8"));
+            }
+            catch {
+                /* no cache yet */
+            }
         }
-        catch {
-            this.data = {};
-        }
+        this.data = data;
     }
     get(file, stat, compute) {
         const hit = this.data[file];
@@ -66,6 +76,8 @@ class FactsCache {
         return facts;
     }
     save() {
+        if (!caching)
+            return;
         try {
             (0, node_fs_1.writeFileSync)(this.path, JSON.stringify(this.data));
         }
