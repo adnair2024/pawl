@@ -105,7 +105,7 @@ async function hook(kind) {
         const lowered = (0, guard_1.unexplainedBaselineChanges)(root);
         if (lowered.length) {
             process.stderr.write(`pawl: commit blocked. The security baseline (.pawl/baseline.json) was lowered for ${lowered.join(", ")} without an accepted reason.\n` +
-                'Restore .pawl/ with `git checkout .pawl`, or ask the user to run /pawl:accept <control-id> "<reason>".\n');
+                'Ask the user to restore it by typing `! git checkout HEAD -- .pawl`, or, if the change is intended, to run /pawl:accept <control-id> "<reason>".\n');
             return 2;
         }
     }

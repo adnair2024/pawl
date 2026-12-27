@@ -133,6 +133,41 @@ describe("cli", () => {
       expect(guard(d, "Edit", { file_path: ".pawl/ledger.jsonl" }).status).toBe(2);
     });
 
+    it("lets commands that only mention pawl through", () => {
+      const d = project();
+      for (const command of [
+        'git commit -m "docs: explain pawl init"',
+        'git commit -m "fix; pawl accept now logs"',
+        "git commit -m \"$(cat <<'EOF'\ndocs: how \"pawl init\" works\n\nrun pawl accept <id>; see .pawl/ledger.jsonl\nEOF\n)\"",
+        'grep -n "pawl accept" README.md',
+        "rg 'cli.js init' src 2>&1",
+        'git log --oneline --grep="pawl init"',
+        'git commit -m "move .pawl -> docs"',
+        'git commit -m "docs: pawl config refresh-on-start off, pawl git-hook --remove"',
+      ]) {
+        expect(guard(d, "Bash", { command }).status, command).toBe(0);
+      }
+    });
+
+    it("still blocks pawl when a harmless command is used to reach it", () => {
+      const d = project();
+      for (const command of [
+        "git commit -m x && pawl init",
+        "git commit -m x & pawl init",
+        'git commit -m "$(pawl init)"',
+        "grep `pawl init` README.md",
+        'grep -h "pawl init" README.md | sh',
+        'bash -c "pawl init"',
+        "bash <<'EOF'\npawl init\nEOF",
+        'node "/x/dist/cli.js" accept a#GET fine',
+        'echo x > ".pawl/baseline.json"',
+        "git commit -m x && pawl config refresh-on-start off",
+        "git commit -m x && pawl git-hook --remove",
+      ]) {
+        expect(guard(d, "Bash", { command }).status, command).toBe(2);
+      }
+    });
+
     it("lets normal work and read-only looks at .pawl/ through", () => {
       const d = project();
       for (const command of [
