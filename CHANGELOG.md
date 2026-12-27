@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.4
+
+- **Commit checks read what is being committed.** Both Claude's commit hook and the git pre-commit hook read the files on disk, so a weakened file that was staged and then restored on disk got through, and unfinished unstaged work could block an unrelated commit. They now check the staged files. When Claude stages and commits in one command, both the staged files and the files on disk are checked.
+- **Claude can mention pawl without being blocked.** Commit messages and searches that only name a pawl command are no longer refused. Running one still is.
+- **The lowered-baseline message no longer tells Claude to run a command it is not allowed to run.** It asks you to run it.
+
+If you installed the git hook, run `/pawl:git-hook` again after updating: the hook points at the version of pawl that installed it.
+
 ## 0.2.3
 
 Fixes found by testing on small FastAPI and Django apps:
