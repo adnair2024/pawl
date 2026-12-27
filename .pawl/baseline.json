@@ -1380,6 +1380,38 @@
           "open": false
         }
       ]
+    },
+    {
+      "kind": "route-auth",
+      "id": "test/fixtures/django-patterns/shop/views.py#stats",
+      "file": "test/fixtures/django-patterns/shop/views.py",
+      "lang": "py",
+      "framework": "django",
+      "guards": []
+    },
+    {
+      "kind": "route-auth",
+      "id": "test/fixtures/django-patterns/shop/views.py#dashboard",
+      "file": "test/fixtures/django-patterns/shop/views.py",
+      "lang": "py",
+      "framework": "django",
+      "guards": []
+    },
+    {
+      "kind": "route-auth",
+      "id": "test/fixtures/django-patterns/shop/views.py#billing",
+      "file": "test/fixtures/django-patterns/shop/views.py",
+      "lang": "py",
+      "framework": "django",
+      "guards": []
+    },
+    {
+      "kind": "route-auth",
+      "id": "test/fixtures/django-patterns/shop/views.py#Settings",
+      "file": "test/fixtures/django-patterns/shop/views.py",
+      "lang": "py",
+      "framework": "django",
+      "guards": []
     }
   ],
   "unparsed": [],
